@@ -32,12 +32,22 @@ export const applicationServiceCatalogEntrySchema = applicationDeclaredServiceSc
     projectId: serviceIdSchema,
     /** Verified manifest name, distinct from the service declaration name. */
     appName: applicationManifestSchema.shape.name,
+    /** Optional verified application icon; presentation only, never a grant. */
+    appIconUrl: applicationManifestSchema.shape.iconUrl,
     /** Account-grant revision; changes on declaration refresh or revoke. */
     revision: z.number().int().positive(),
     /** Instance manifest revision that produced this declaration. */
     manifestRevision: z.number().int().positive(),
   })
-  .strict();
+  .strict()
+  .refine((entry) => {
+    if (entry.appIconUrl === undefined) return true;
+    try {
+      return new URL(entry.appIconUrl).origin === new URL(entry.resource).origin;
+    } catch {
+      return false;
+    }
+  }, { path: ["appIconUrl"], message: "Expected an icon on the verified service origin" });
 
 export const applicationServiceCatalogSchema = z
   .object({
