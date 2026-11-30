@@ -110,6 +110,7 @@ export class ApplicationServiceRepository {
       appId: row.app_id,
       projectId: manifest.projectId,
       appName: manifest.name,
+      ...(manifest.iconUrl === undefined ? {} : { appIconUrl: manifest.iconUrl }),
       revision: row.revision,
       manifestRevision: manifest.manifestRevision,
     });

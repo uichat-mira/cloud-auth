@@ -160,6 +160,62 @@ describe("V1 registered application OAuth and instance service grants", () => {
     expect((await s.catalog()).map(x => x.appId)).toEqual([appA, appB]);
   });
 
+  it("projects per-instance icons and refreshes them without changing authorization", async () => {
+    const s = await setup();
+    const refresh = async (id: string, manifest: ReturnType<typeof declaration>) => {
+      s.manifests.set(origin(id), manifest);
+      return s.instances.register(s.bob.account.id, { origin: origin(id), appId: id, appSecret: secret });
+    };
+    const baseA = declaration(appA, 2);
+    const mail = baseA.services[0]!;
+    baseA.services.push({ ...mail, serviceId: "archive", name: "Archive" });
+    const iconA = origin(appA) + "/icon.png";
+    const iconB = origin(appB) + "/icon.png";
+    const brandedA = { ...baseA, iconUrl: iconA };
+    await refresh(appA, brandedA);
+    await refresh(appB, { ...declaration(appB), iconUrl: iconB });
+    const session = applicationOAuthTokenResponseSchema.parse((await s.exchange(await s.authorize())).json());
+    expect((await s.exchange(await s.authorize(appB), appB)).statusCode).toBe(200);
+    const before = await s.catalog();
+    expect(before.map(x => [x.appId, x.serviceId, x.appIconUrl])).toEqual([
+      [appA, "archive", iconA], [appA, "mail", iconA], [appB, "mail", iconB],
+    ]);
+    expect(await s.catalog(s.bob.sessionToken)).toEqual([]);
+    const iconV2 = origin(appA) + "/icon-v2.png";
+    const updated = { ...brandedA, iconUrl: iconV2 };
+    s.manifests.set(origin(appA), updated);
+    await expect(s.instances.register(s.alice.account.id, { origin: origin(appA), appId: appA, appSecret: secret }))
+      .rejects.toMatchObject({ code: "APPLICATION_ALREADY_OWNED" });
+    expect(await s.catalog()).toEqual(before);
+    await refresh(appA, updated);
+    expect(await s.catalog()).toEqual(before.map(x => x.appId === appA ? { ...x, appIconUrl: iconV2 } : x));
+    expect((await s.credential(appA, 1)).statusCode).toBe(200);
+    expect((await s.appSession(session.access_token)).statusCode).toBe(200);
+
+    // Changing a security field at the same revision is still forbidden, even with an icon update.
+    await expect(refresh(appA, { ...updated, services: [{ ...mail, scopes: ["mail.read", "mail.write"] }] }))
+      .rejects.toMatchObject({ code: "APPLICATION_MANIFEST_REVISION_REQUIRED" });
+    await expect(refresh(appA, { ...updated, iconUrl: origin(appB) + "/foreign.png" }))
+      .rejects.toMatchObject({ code: "APPLICATION_METADATA_ORIGIN_MISMATCH_ICON" });
+    await refresh(appA, baseA);
+    expect((await s.catalog()).filter(x => x.appId === appA).every(x => !("appIconUrl" in x))).toBe(true);
+    expect((await s.credential()).statusCode).toBe(200);
+
+    // A brand refresh cannot resurrect a revoked grant.
+    expect((await s.context.app.inject({ method: "POST", url: "/v1/application-services/" + appA + "/mail/revoke",
+      headers: bearer(s.alice.sessionToken), payload: { resource: resource(appA), expectedRevision: 1 } })).statusCode).toBe(200);
+    await refresh(appA, updated);
+    expect((await s.catalog()).some(x => x.appId === appA && x.serviceId === "mail")).toBe(false);
+    expect((await s.credential()).statusCode).toBe(404);
+    // Nor can it restore grants or sessions invalidated by a security revision.
+    await refresh(appA, { ...updated, manifestRevision: 3, services: [{ ...mail, scopes: ["mail.read", "mail.write"] }] });
+    await refresh(appA, { ...updated, manifestRevision: 4 });
+    await refresh(appA, { ...updated, manifestRevision: 4, iconUrl: iconA });
+    expect((await s.catalog()).map(x => x.appId)).toEqual([appB]);
+    expect((await s.appSession(session.access_token)).statusCode).toBe(401);
+    expect((await s.credential()).statusCode).toBe(404);
+  });
+
   it("keeps logout separate from authorization; app revoke invalidates sessions and pending codes", async () => {
     const s = await setup();
     const first = applicationOAuthTokenResponseSchema.parse((await s.exchange(await s.authorize())).json());

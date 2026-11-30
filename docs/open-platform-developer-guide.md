@@ -51,6 +51,8 @@ AppSecret [从自己的部署实例获得]
 
 这三个输入各有独立职责：**应用地址/Origin 用来定位实例，APP_ID 是稳定实例身份，AppSecret 用来证明当前登记者掌握实例管理凭据；三者缺一不可。** Mira ID 根据 [协议的登记验证](open-platform-protocol-v1.md#32-登记验证) 校验三者属于同一实例，然后自动读取名称、图标、OAuth callback、service、scope、resource、MCP endpoint 等元信息。登记通过后，在「我的应用」看到实例和服务信息。不能仅凭名称或公开 APP_ID 认领别人的实例；错误凭据、身份冲突、地址不一致须显式提示。
 
+可选图标示例：`"iconUrl": "https://your-app.example/brand/icon-v2.png"`（必须与实例 Origin 同源，且公开可读）。仅图标变化时保持 `manifestRevision` 不变，以原 Origin、APP_ID、AppSecret 再次登记刷新；目录从同一 manifest 返回 `appIconUrl`，已有有效授权不需要重新登录。未声明时终端使用通用占位。任何其他声明变化仍遵守原修订及重新授权规则；详见[协议 §3.3](open-platform-protocol-v1.md#33-声明验证刷新与信任)。
+
 正常登记不需要额外开发者账号、管理员资格审批，也不需要开发者到 Mira ID 服务器运行 CLI；callback、serviceId、scope、resource 和 MCP endpoint 也不需要人工录入。敏感信息只通过必要的验证通道传递，不能放在 URL、声明、日志或客户端持久存储中。
 
 ## 4. 接入通过 Mira ID 登录

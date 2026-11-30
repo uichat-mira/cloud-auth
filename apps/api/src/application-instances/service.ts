@@ -50,6 +50,14 @@ function assertSameOrigin(origin: string, url: string, field: string) {
   }
 }
 
+// Only the public icon is presentation-only in V1. All other fields retain
+// their original revision guard, including OAuth consent-facing names.
+function encodeAuthorizationManifest(manifest: ApplicationManifest): string {
+  const copy = { ...manifest };
+  delete copy.iconUrl;
+  return JSON.stringify(copy);
+}
+
 function validateManifest(origin: string, expectedAppId: string, manifest: ApplicationManifest) {
   if (manifest.appId !== expectedAppId) throw failure("APPLICATION_ID_MISMATCH", 409);
   assertSameOrigin(origin, manifest.homeUrl, "HOME");
@@ -152,7 +160,10 @@ export class ApplicationInstanceService {
       if (byId && manifest.manifestRevision < byId.manifest_revision) {
         throw failure("APPLICATION_MANIFEST_ROLLBACK", 409);
       }
-      if (byId && manifest.manifestRevision === byId.manifest_revision && encoded !== byId.manifest_json) {
+      if (byId && manifest.manifestRevision === byId.manifest_revision && encoded !== byId.manifest_json &&
+          encodeAuthorizationManifest(manifest) !== encodeAuthorizationManifest(
+            applicationManifestSchema.parse(JSON.parse(byId.manifest_json)),
+          )) {
         throw failure("APPLICATION_MANIFEST_REVISION_REQUIRED", 409);
       }
 
