@@ -46,6 +46,14 @@ describe("instance application service V1 contract", () => {
       resource,
       revision: 1,
     });
+    expect(applicationServiceCatalogEntrySchema.parse(entry)).not.toHaveProperty("appIconUrl");
+    const appIconUrl = "https://mail-a.example/brand/icon-v2.png";
+    expect(applicationServiceCatalogEntrySchema.parse({ ...entry, appIconUrl }).appIconUrl).toBe(appIconUrl);
+    for (const invalid of ["http://mail-a.example/icon.png", "https://other.example/icon.png",
+      "https://user:pass@mail-a.example/icon.png", "https://mail-a.example/icon.png#fragment",
+      "https://127.0.0.1/icon.png", "data:image/png;base64,AAAA", null]) {
+      expect(applicationServiceCatalogEntrySchema.safeParse({ ...entry, appIconUrl: invalid }).success).toBe(false);
+    }
     expect(applicationServiceCatalogEntrySchema.safeParse({ ...entry, appName: undefined }).success).toBe(false);
     expect(applicationServiceCatalogEntrySchema.safeParse({ ...entry, appName: " " }).success).toBe(false);
     expect(
