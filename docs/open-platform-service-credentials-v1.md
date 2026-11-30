@@ -65,6 +65,7 @@ Authorization: Bearer <Cloud Session>
       "serviceId": "mail",
       "name": "邮件服务",
       "appName": "邮件应用",
+      "appIconUrl": "https://mail-a.example/icon.png",
       "type": "mcp",
       "protocol": {
         "name": "mcp",
@@ -84,9 +85,9 @@ Authorization: Bearer <Cloud Session>
 ```
 
 - 只返回当前账号有效、未撤销且与实例当前声明精确匹配的 grant。
-- `appName` 是已验证 manifest 顶层 `name`，必填；`name` 仍是 `services[].name`。同一 APP_ID 的多个条目共享应用名，终端插件页按 APP_ID 聚合，运行时仍按服务身份绑定。远程图标暂不下发；不得用 service 名或标识推测应用名。
+- `appName` 是已验证 manifest 顶层 `name`，必填；`name` 仍是 `services[].name`。同一 APP_ID 的多个条目共享应用名，终端插件页按 APP_ID 聚合，运行时仍按服务身份绑定。不得用 service 名或标识推测应用名。可选 `appIconUrl` 来自已验证 manifest 顶层 `iconUrl`，同一 APP_ID 的所有条目一致；没有声明则省略，终端使用通用占位。图标不是权限、身份或凭据字段；不参与 binding。
 - `revision` 是账号 grant 修订；`manifestRevision` 是当前实例 manifest 修订。
-- 实例 manifestRevision 变化即使随后恢复原声明也使旧 grant 失效，直至用户主动重新登录。这是当前保守授权策略，不静默恢复旧授权。
+- 仅新增、替换或移除顶层 `iconUrl` 时保持 manifestRevision 不变，通过原登记 API 使用所有者身份及 AppSecret 刷新，授权、会话和短票不变。其他字段变化仍必须递增 manifestRevision；任何递增均使旧 grant 失效，即使随后恢复原声明也不恢复旧 grant。不要为纯图标变更递增授权修订。
 - 目录只是发现与声明信息，不是工具 schema、执行授权或业务权限。`capabilities`、`toolGovernance`、`extensions` 是 Mira 外层语义/治理提示，不替代标准 MCP `tools/list`、ToolAnnotations 或服务自身授权。
 
 ## 4. 短期凭据
