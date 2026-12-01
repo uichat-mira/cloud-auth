@@ -88,6 +88,29 @@ async function setup() {
       headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...(html ? { accept: "text/html" } : {}) }, payload: fields.toString() });
     expect(response.statusCode).toBe(html ? 200 : 303);
     if (html) expect(response.body).toContain("授权成功");
+    if (html) {
+      const script = response.body.match(/<script nonce="[^"]+">([^<]+)<\/script>/)?.[1];
+      const href = response.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+      expect(script && href).toBeTruthy();
+      for (const automaticFirst of [true, false]) {
+        const navigations: string[] = [];
+        let tick!: () => void;
+        let click!: (event: { preventDefault(): void }) => void;
+        const link = { href, protocol: "https:", addEventListener: (_: string, listener: typeof click) => { click = listener; } };
+        new Function("document", "window", "setTimeout", "clearTimeout", script!)(
+          { getElementById: () => link },
+          { location: { replace: (target: string) => navigations.push(target) }, addEventListener: () => undefined },
+          (callback: () => void) => { tick = callback; return 1; }, () => undefined,
+        );
+        const event = { preventDefault: () => undefined };
+        if (automaticFirst) tick();
+        click(event);
+        tick();
+        click(event);
+        expect(navigations).toEqual([href]);
+      }
+    }
+
     const href = html ? response.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&") : response.headers.location;
     const returned = new URL(String(href));
     expect(returned.searchParams.get("state")).toBe(state);
