@@ -80,13 +80,13 @@ function parseTarget(value: string): URL {
   return url;
 }
 
-async function requestJson(method: "GET" | "POST", value: string, signal: AbortSignal, body?: unknown): Promise<ApplicationRegistrationHttpResponse> {
+async function requestBytes(method: "GET" | "POST", value: string, signal: AbortSignal, accept: string, body?: unknown): Promise<{ status: number; contentType: string; bytes: Buffer }> {
   const target = parseTarget(value);
   const resolved = await resolvePublicTarget(target.hostname);
   if (signal.aborted) throw new ApplicationTransportError("NETWORK_ERROR");
   const payload = body === undefined ? undefined : JSON.stringify(body);
 
-  return await new Promise<ApplicationRegistrationHttpResponse>((resolve, reject) => {
+  return await new Promise<{ status: number; contentType: string; bytes: Buffer }>((resolve, reject) => {
     const request = httpsRequest({
       protocol: "https:",
       hostname: resolved.address,
@@ -96,7 +96,7 @@ async function requestJson(method: "GET" | "POST", value: string, signal: AbortS
       path: target.pathname + target.search,
       servername: target.hostname,
       headers: {
-        accept: "application/json",
+        accept,
         host: target.host,
         ...(payload === undefined ? {} : {
           "content-type": "application/json",
@@ -116,13 +116,11 @@ async function requestJson(method: "GET" | "POST", value: string, signal: AbortS
       });
       response.on("error", () => reject(new ApplicationTransportError("NETWORK_ERROR")));
       response.on("end", () => {
-        try {
-          const text = Buffer.concat(chunks).toString("utf8");
-          const parsed = text.length ? JSON.parse(text) : null;
-          resolve({ status: response.statusCode ?? 0, body: parsed });
-        } catch {
-          reject(new ApplicationTransportError("INVALID_RESPONSE"));
-        }
+        resolve({
+          status: response.statusCode ?? 0,
+          contentType: String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase(),
+          bytes: Buffer.concat(chunks),
+        });
       });
     });
 
@@ -134,19 +132,23 @@ async function requestJson(method: "GET" | "POST", value: string, signal: AbortS
   });
 }
 
-export class HttpsApplicationRegistrationTransport implements ApplicationRegistrationTransport {
+async function requestJson(method: "GET" | "POST", url: string, signal: AbortSignal, body?: unknown): Promise<ApplicationRegistrationHttpResponse> {
+  const result = await requestBytes(method, url, signal, "application/json", body);
+  try {
+    const text = result.bytes.toString("utf8");
+    return { status: result.status, body: text.length ? JSON.parse(text) : null };
+  } catch {
+    throw new ApplicationTransportError("INVALID_RESPONSE");
+  }
+}
+
+/** Each caller has its own admission budget; icon traffic cannot occupy the registration pool. */
+class BoundedRequests {
   private activeRequests = 0;
+  constructor(private readonly limit: number) {}
 
-  get(url: string) {
-    return this.request("GET", url);
-  }
-
-  post(url: string, body: unknown) {
-    return this.request("POST", url, body);
-  }
-
-  private async request(method: "GET" | "POST", url: string, body?: unknown) {
-    if (this.activeRequests >= MAX_CONCURRENT_REQUESTS) {
+  async run<T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.activeRequests >= this.limit) {
       throw new ApplicationTransportError("BUSY");
     }
     this.activeRequests++;
@@ -158,9 +160,8 @@ export class HttpsApplicationRegistrationTransport implements ApplicationRegistr
         reject(new ApplicationTransportError("NETWORK_ERROR"));
       }, REQUEST_TIMEOUT_MS);
     });
-    // DNS lookup cannot be aborted. Keep its slot occupied until the actual
-    // work settles, even if the caller has already hit the deadline.
-    const work = requestJson(method, url, controller.signal, body).finally(() => {
+    // DNS lookup cannot be aborted. Keep its slot occupied until work settles.
+    const work = request(controller.signal).finally(() => {
       this.activeRequests--;
     });
     try {
@@ -168,5 +169,43 @@ export class HttpsApplicationRegistrationTransport implements ApplicationRegistr
     } finally {
       clearTimeout(timer);
     }
+  }
+}
+
+export class HttpsApplicationRegistrationTransport implements ApplicationRegistrationTransport {
+  private readonly requests = new BoundedRequests(MAX_CONCURRENT_REQUESTS);
+
+  get(url: string) {
+    return this.requests.run(signal => requestJson("GET", url, signal));
+  }
+
+  post(url: string, body: unknown) {
+    return this.requests.run(signal => requestJson("POST", url, signal, body));
+  }
+}
+
+export interface ApplicationIconResponse {
+  contentType: string;
+  bytes: Buffer;
+}
+export interface ApplicationIconTransport {
+  get(url: string): Promise<ApplicationIconResponse>;
+}
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/avif", "image/x-icon", "image/vnd.microsoft.icon"]);
+
+export class HttpsApplicationIconTransport implements ApplicationIconTransport {
+  private readonly requests = new BoundedRequests(4);
+
+  get(url: string): Promise<ApplicationIconResponse> {
+    return this.requests.run(async signal => {
+      // The shared transport pins the resolved public address, sends no cookies
+      // or authorization and never follows a redirect.
+      const result = await requestBytes("GET", url, signal, "image/*");
+      if (result.status !== 200 || !IMAGE_TYPES.has(result.contentType) || !result.bytes.length) {
+        throw new ApplicationTransportError("INVALID_RESPONSE");
+      }
+      return { contentType: result.contentType, bytes: result.bytes };
+    });
   }
 }

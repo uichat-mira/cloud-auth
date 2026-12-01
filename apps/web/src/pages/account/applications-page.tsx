@@ -24,6 +24,32 @@ const errorMessage = (error: unknown) => {
   return "请求未完成，请刷新应用列表确认状态后重试。";
 };
 
+function ApplicationBrandIcon({
+  appId,
+  name,
+  iconUrl,
+}: {
+  appId: string;
+  name: string;
+  iconUrl?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="cloud-application-icon" aria-hidden="true">
+      {Array.from(name)[0]}
+      {iconUrl && !failed ? (
+        <img
+          src={"/v1/application-brand/" + encodeURIComponent(appId)}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : null}
+    </span>
+  );
+}
+
 export function ApplicationsPage() {
   const { account } = useAuthSession();
   return <ApplicationsForAccount key={account?.id ?? "none"} />;
@@ -33,6 +59,7 @@ function ApplicationsForAccount() {
   const { getSessionToken, invalidateSession } = useAuthSession();
   const [client] = useState(createApplicationClient);
   const [catalog, setCatalog] = useState<ApplicationCatalog | null>(null);
+  const [iconRefresh, setIconRefresh] = useState(0);
   const [error, setError] = useState("");
   const [registrationError, setRegistrationError] = useState("");
   const [notice, setNotice] = useState("");
@@ -81,6 +108,7 @@ function ApplicationsForAccount() {
       const result = await client.list(token);
       if (mounted.current && request === generation.current && token === getSessionToken()) {
         setCatalog(result);
+        setIconRefresh((value) => value + 1);
       }
     } catch (failure) {
       if (!mounted.current || request !== generation.current || token !== getSessionToken()) {
@@ -263,18 +291,20 @@ function ApplicationsForAccount() {
           >
             <div className="cloud-application-group-head">
               <div className="cloud-application-identity">
-                <span className="cloud-application-icon" aria-hidden="true">
-                  {application.manifest.name.slice(0, 1)}
-                  {application.manifest.iconUrl ? (
-                    <img
-                      src={application.manifest.iconUrl}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={(event) => event.currentTarget.remove()}
-                    />
-                  ) : null}
-                </span>
+                <ApplicationBrandIcon
+                  key={
+                    application.updatedAt +
+                    ":" +
+                    iconRefresh +
+                    ":" +
+                    (application.manifest.iconUrl ?? "")
+                  }
+                  appId={application.appId}
+                  name={application.manifest.name}
+                  {...(application.manifest.iconUrl
+                    ? { iconUrl: application.manifest.iconUrl }
+                    : {})}
+                />
                 <div className="min-w-0">
                   <h3>{application.manifest.name}</h3>
                   {application.manifest.description ? (
