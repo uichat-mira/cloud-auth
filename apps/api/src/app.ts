@@ -18,8 +18,11 @@ import { ApplicationServiceService } from "./application-services/service.js";
 import { registerApplicationServiceRoutes } from "./application-services/routes.js";
 import { ApplicationInstanceService } from "./application-instances/service.js";
 import { registerApplicationInstanceRoutes } from "./application-instances/routes.js";
+import { registerApplicationBrandRoutes } from "./application-instances/brand-routes.js";
 import {
   HttpsApplicationRegistrationTransport,
+  HttpsApplicationIconTransport,
+  type ApplicationIconTransport,
   type ApplicationRegistrationTransport,
 } from "./application-instances/transport.js";
 
@@ -33,6 +36,7 @@ export interface BuildAppOptions {
   oauthService?: OAuthService;
   serviceCredentialService?: ServiceCredentialService;
   applicationRegistrationTransport?: ApplicationRegistrationTransport;
+  applicationIconTransport?: ApplicationIconTransport;
   logger?: boolean | object;
   trustProxy?: boolean;
 }
@@ -60,6 +64,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   if (options.authService) {
     registerAuthRoutes(app, options.authService);
+    registerApplicationBrandRoutes(app, options.db, options.applicationIconTransport ?? new HttpsApplicationIconTransport());
     registerApplicationOAuthRoutes(app, options.db, options.authService);
     registerApplicationServiceRoutes(
       app,

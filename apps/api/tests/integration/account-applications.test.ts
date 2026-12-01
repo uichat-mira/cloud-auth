@@ -7,6 +7,7 @@ import {
   ApplicationTransportError,
   type ApplicationRegistrationHttpResponse,
   type ApplicationRegistrationTransport,
+  type ApplicationIconTransport,
 } from "../../src/application-instances/transport.js";
 import { createTestAuth } from "../helpers/auth.js";
 
@@ -94,13 +95,14 @@ afterEach(async () => {
   }
 });
 
-async function setup(registrationTransport: ApplicationRegistrationTransport = new FixtureTransport()) {
+async function setup(registrationTransport: ApplicationRegistrationTransport = new FixtureTransport(), applicationIconTransport?: ApplicationIconTransport) {
   const dir = mkdtempSync(join(tmpdir(), "mira-app-instance-"));
   const auth = createTestAuth(join(dir, "auth.sqlite"));
   const app = buildApp({
     db: auth.db,
     authService: auth.service,
     applicationRegistrationTransport: registrationTransport,
+    ...(applicationIconTransport ? { applicationIconTransport } : {}),
   });
   const owner = await auth.service.provisionAccount("owner", password);
   const other = await auth.service.provisionAccount("other", password);
@@ -350,4 +352,55 @@ describe("Mira ID V1 application instance ownership", () => {
     ).toMatchObject({ count: 2 });
   });
 
+});
+
+describe("registered application browser brand resources", () => {
+  it("serves only verified public images, independently for two origins, without a caller-supplied target", async () => {
+    const secondOrigin = "https://second.example";
+    const secondId = "app_second_fixture_002";
+    const secondManifest = JSON.parse(JSON.stringify(manifest).replaceAll(origin, secondOrigin).replaceAll(appId, secondId));
+    const original = new FixtureTransport();
+    const fetched: string[] = [];
+    const firstBytes = Buffer.from("89504e470d0a1a0a", "hex");
+    const secondBytes = Buffer.from("474946383961", "hex");
+    const { app, auth, ownerSession, call } = await setup({
+      get: url => url === secondOrigin + "/.well-known/mira-application"
+        ? Promise.resolve({ status: 200, body: secondManifest }) : original.get(url),
+      post: (url, body) => url === secondManifest.registrationVerification.endpoint
+        ? Promise.resolve({ status: 200, body: { ok: true, appId: secondId } }) : original.post(url, body),
+    }, {
+      async get(url) {
+        fetched.push(url);
+        if (url === manifest.iconUrl) return { contentType: "image/png", bytes: firstBytes };
+        if (url === secondManifest.iconUrl) return { contentType: "image/gif", bytes: secondBytes };
+        throw new ApplicationTransportError("INVALID_RESPONSE");
+      },
+    });
+    const route = "/v1/account/applications";
+    expect((await call(ownerSession.sessionToken, "POST", route, { origin, appId, appSecret: secret })).statusCode).toBe(200);
+    expect((await call(ownerSession.sessionToken, "POST", route, { origin: secondOrigin, appId: secondId, appSecret: secret })).statusCode).toBe(200);
+    const first = await app.inject({ method: "GET", url: "/v1/application-brand/" + appId + "?url=https://127.0.0.1/" });
+    expect(first.statusCode).toBe(200);
+    expect(first.rawPayload).toEqual(firstBytes);
+    expect(first.headers["content-type"]).toContain("image/png");
+    expect(first.headers["content-security-policy"]).toContain("sandbox");
+    expect(first.headers["cross-origin-resource-policy"]).toBe("same-origin");
+    expect(first.headers["cache-control"]).toBe("no-store");
+    const second = await app.inject({ method: "GET", url: "/v1/application-brand/" + secondId });
+    expect(second.rawPayload).toEqual(secondBytes);
+    expect(second.headers["content-type"]).toContain("image/gif");
+    expect((await app.inject({ method: "GET", url: "/v1/application-brand/app_missing_001" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/v1/application-brand/" + appId })).statusCode).toBe(200);
+    expect(fetched).toEqual([manifest.iconUrl, secondManifest.iconUrl]);
+    // A changed declaration cannot turn the image route into a cross-origin proxy.
+    auth.db.prepare("UPDATE application_instances SET manifest_json = ? WHERE app_id = ?")
+      .run(JSON.stringify({ ...manifest, iconUrl: "https://unverified.example/icon.png" }), appId);
+    expect((await app.inject({ method: "GET", url: "/v1/application-brand/" + appId })).statusCode).toBe(404);
+    auth.db.prepare("UPDATE application_instances SET manifest_json = ? WHERE app_id = ?")
+      .run(JSON.stringify({ ...manifest, iconUrl: origin + "/missing.png" }), appId);
+    expect((await app.inject({ method: "GET", url: "/v1/application-brand/" + appId })).statusCode).toBe(404);
+    auth.db.prepare("UPDATE application_instances SET manifest_json = ? WHERE app_id = ?")
+      .run(JSON.stringify(manifest), appId);
+    expect((await app.inject({ method: "GET", url: "/v1/application-brand/" + appId })).statusCode).toBe(200);
+  });
 });

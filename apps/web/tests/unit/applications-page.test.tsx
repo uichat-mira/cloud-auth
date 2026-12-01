@@ -82,7 +82,16 @@ describe("Mira ID application instance portal", () => {
     expect(await screen.findByText("狐邮")).toBeInTheDocument();
     expect(screen.getByText("你的邮件，由你掌控。")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "访问应用" })).toHaveAttribute("href", origin + "/");
-    expect(document.querySelector('img[src="' + origin + '/brand/icon.png"]')).not.toBeNull();
+    expect(document.querySelector('img[src="/v1/application-brand/' + appId + '"]')).not.toBeNull();
+    const icon = document.querySelector('img[src="/v1/application-brand/' + appId + '"]')!;
+    fireEvent.error(icon);
+    expect(document.querySelector('img[src="/v1/application-brand/' + appId + '"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('img[src="/v1/application-brand/' + appId + '"]'),
+      ).not.toBeNull(),
+    );
     expect(screen.getByText("Project ID")).toBeInTheDocument();
     expect(screen.getByText("Manifest 版本")).toBeInTheDocument();
     expect(await screen.findByText("邮件服务")).toBeInTheDocument();

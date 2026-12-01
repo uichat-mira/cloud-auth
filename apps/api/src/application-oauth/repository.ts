@@ -60,7 +60,8 @@ export class ApplicationOAuthRepository {
     if (manifest.appId !== row.app_id || manifest.manifestRevision !== row.manifest_revision ||
         !manifest.oauth.redirectUris.includes(redirectUri) || new URL(redirectUri).origin !== row.origin) return null;
     return { row, client: { clientId, platform: "web", redirectUris: manifest.oauth.redirectUris,
-      displayName: manifest.name, origin: row.origin, manifestRevision: row.manifest_revision,
+      displayName: manifest.name, appId: row.app_id, origin: row.origin, manifestRevision: row.manifest_revision,
+      ...(manifest.iconUrl ? { iconUrl: manifest.iconUrl } : {}),
       serviceLabels: manifest.services.map(service => service.name + (service.scopes.length ? " (" + service.scopes.join(", ") + ")" : "")) } };
   }
 
