@@ -12,7 +12,7 @@ import {
   type OAuthAuthorizationCallbackError,
   type OAuthApiErrorCode,
 } from "@uichat-mira/cloud-auth-contracts";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { AuthError } from "../auth/auth-service.js";
 import { OAuthError } from "./errors.js";
@@ -104,7 +104,7 @@ function sendApiError(
 }
 
 
-const CSRF_COOKIE_NAME = "mira_oauth_csrf";
+const CSRF_COOKIE_PREFIX = "mira_oauth_csrf_";
 const CSRF_FIELD_NAME = "csrf_token";
 const FORM_FIELDS = new Set<string>([
   ...AUTHORIZATION_QUERY_KEYS,
@@ -145,19 +145,27 @@ function escapeHtml(value: string): string {
   });
 }
 
-function csrfCookie(request: FastifyRequest, value: string, maxAge = 300): string {
+// Each rendered form owns a short-lived cookie, even when the same OAuth
+// request is loaded twice. The digest avoids exposing the form token in
+// cookie names (including the deletion header).
+function csrfCookieName(token: string): string {
+  return CSRF_COOKIE_PREFIX + createHash("sha256").update(token).digest("hex").slice(0, 32);
+}
+
+function csrfCookie(request: FastifyRequest, token: string, maxAge = 300): string {
   const secure = request.protocol === "https" ? "; Secure" : "";
-  return CSRF_COOKIE_NAME + "=" + value +
+  return csrfCookieName(token) + "=" + (maxAge === 0 ? "" : token) +
     "; Path=/v1/oauth/authorize; HttpOnly; SameSite=Lax; Max-Age=" + maxAge + secure;
 }
 
-function validCsrf(request: FastifyRequest, posted: string | undefined): boolean {
+function validCsrf(request: FastifyRequest, posted: string | undefined): posted is string {
   if (!posted || !/^[A-Za-z0-9_-]{43}$/.test(posted)) return false;
+  const prefix = csrfCookieName(posted) + "=";
   const values = (request.headers.cookie ?? "")
     .split(";")
     .map((cookie) => cookie.trim())
-    .filter((cookie) => cookie.startsWith(CSRF_COOKIE_NAME + "="))
-    .map((cookie) => cookie.slice(CSRF_COOKIE_NAME.length + 1));
+    .filter((cookie) => cookie.startsWith(prefix))
+    .map((cookie) => cookie.slice(prefix.length));
   if (values.length !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(values[0] ?? "")) return false;
   const received = Buffer.from(posted, "utf8");
   const expected = Buffer.from(values[0]!, "utf8");
@@ -221,8 +229,8 @@ function renderLoginForm(
   parameters: OAuthAuthorizationRequest,
   status = 200,
   error?: string,
+  csrf = randomBytes(32).toString("base64url"),
 ): FastifyReply {
-  const csrf = randomBytes(32).toString("base64url");
   const hidden = AUTHORIZATION_QUERY_KEYS.map((key) =>
     '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
   ).join("\n");
@@ -278,13 +286,13 @@ function renderResultPage(reply: FastifyReply, status: number, success: boolean,
   return renderPage(reply, status, title, content, options.callback, success ? 1200 : 4000);
 }
 
-function sendAuthorizationError(request: FastifyRequest, reply: FastifyReply, status: number, code: OAuthApiErrorCode, message: string): FastifyReply {
+function sendAuthorizationError(request: FastifyRequest, reply: FastifyReply, status: number, code: OAuthApiErrorCode, message: string, browserMessage?: string): FastifyReply {
   if (!browserWantsHtml(request)) return sendApiError(reply, status, code, message);
-  const safeMessage = code === "OAUTH_UNAUTHORIZED_CLIENT"
+  const safeMessage = browserMessage ?? (code === "OAUTH_UNAUTHORIZED_CLIENT"
     ? "应用尚未登记、已停用，或回调地址不符合登记声明。"
     : code === "OAUTH_INTERNAL_ERROR"
       ? "身份服务暂时无法完成连接，请稍后重试。"
-      : "授权请求已失效或不符合要求，请从应用重新发起连接。";
+      : "授权请求已失效或不符合要求，请从应用重新发起连接。");
   return renderResultPage(reply, status, false, { errorCode: code, message: safeMessage });
 }
 
@@ -396,10 +404,10 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
   app.post("/v1/oauth/authorize", async (request, reply) => {
     const form = parseForm(request);
     if (!form) {
-      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization form");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization form", "提交的授权表单格式无效，请从原应用重新发起连接。");
     }
     if (!validCsrf(request, form.csrf_token)) {
-      return sendAuthorizationError(request, reply, 403, "OAUTH_INVALID_REQUEST", "Authorization form validation failed");
+      return sendAuthorizationError(request, reply, 403, "OAUTH_INVALID_REQUEST", "Authorization form validation failed", "登录表单的安全校验未通过。可能是表单已过期或浏览器未保留 Cookie，请从原应用重新发起连接。");
     }
 
     const client = oauthService.resolveRegisteredClient(form.client_id, form.redirect_uri);
@@ -410,7 +418,7 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
     if (client.manifestRevision !== undefined
       ? form.manifest_revision !== String(client.manifestRevision)
       : form.manifest_revision !== undefined) {
-      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Application declaration changed; restart authorization");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Application declaration changed; restart authorization", "应用声明已更新，请从原应用重新发起连接。");
     }
     const parsed = oauthAuthorizationRequestSchema.safeParse({
       response_type: form.response_type,
@@ -421,13 +429,13 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       code_challenge_method: form.code_challenge_method,
     });
     if (!parsed.success) {
-      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request", "授权参数无效，请从原应用重新发起连接。");
     }
     if (
       !form.username || form.username.length > 128 ||
       !form.password || form.password.length > 1024
     ) {
-      return renderLoginForm(reply, request, client, parsed.data, 401, "Invalid account or password");
+      return renderLoginForm(reply, request, client, parsed.data, 401, "Invalid account or password", form.csrf_token);
     }
 
     try {
@@ -440,7 +448,7 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       );
       const callback = buildCallbackUrl(grant.redirectUri, { code: grant.code, state: grant.state });
       // Expire the form cookie so browser resubmission after success fails closed.
-      reply.header("set-cookie", csrfCookie(request, "", 0));
+      reply.header("set-cookie", csrfCookie(request, form.csrf_token, 0));
       if (browserWantsHtml(request)) return renderResultPage(reply, 200, true, { client, callback });
       return noStore(reply).code(303).header("location", callback).send();
     } catch (error) {
@@ -449,7 +457,7 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
         return renderLoginForm(reply, request, client, parsed.data, error.statusCode,
           error.code === "AUTH_RATE_LIMITED" || error.code === "AUTH_BUSY"
             ? "Too many sign-in attempts. Please try again later."
-            : "Invalid account or password");
+            : "Invalid account or password", form.csrf_token);
       }
       if (error instanceof OAuthError) {
         return sendAuthorizationError(request, reply, error.statusCode, error.code, error.message);
