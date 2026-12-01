@@ -301,3 +301,43 @@ describe("V1 registered application OAuth and instance service grants", () => {
     expect(await s.catalog()).toEqual([]);
   });
 });
+
+describe("V1 application browser authorization cookie isolation", () => {
+  it("completes the first application login after repeated page loads and another application flow", async () => {
+    const s = await setup();
+    const fieldsFor = (id: string) => new URLSearchParams({
+      response_type: "code", client_id: clientId(id), redirect_uri: callback(id),
+      state, code_challenge: challenge, code_challenge_method: "S256",
+    });
+    const requests = [appA, appA, appB].map(fieldsFor);
+    const pages = await Promise.all(requests.map(fields => s.context.app.inject({
+      method: "GET", url: "/v1/oauth/authorize?" + fields, headers: { accept: "text/html" },
+    })));
+    expect(pages.every(page => page.statusCode === 200)).toBe(true);
+    const cookies = pages.map(page => String(page.headers["set-cookie"]).split(";")[0]!);
+    expect(new Set(cookies.map(cookie => cookie.split("=")[0])).size).toBe(3);
+    for (const index of [0, 2]) {
+      const fields = requests[index]!;
+      fields.set("csrf_token", cookies[index]!.split("=")[1]!);
+      fields.set("username", "alice");
+      fields.set("password", password);
+      fields.set("manifest_revision", "1");
+      const response = await s.context.app.inject({
+        method: "POST", url: "/v1/oauth/authorize", headers: {
+          accept: "text/html", "content-type": "application/x-www-form-urlencoded",
+          cookie: cookies.slice(index).join("; "),
+        }, payload: fields.toString(),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toContain("授权成功");
+      const href = response.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+      const returned = new URL(href!);
+      expect(returned.searchParams.get("state")).toBe(state);
+      const id = index === 0 ? appA : appB;
+      expect(returned.origin + returned.pathname).toBe(callback(id));
+      const exchanged = await s.exchange(returned.searchParams.get("code")!, id);
+      expect(exchanged.statusCode).toBe(200);
+      expect(applicationOAuthTokenResponseSchema.parse(exchanged.json()).appId).toBe(id);
+    }
+  });
+});

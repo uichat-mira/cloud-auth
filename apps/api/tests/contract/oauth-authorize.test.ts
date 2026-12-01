@@ -439,3 +439,56 @@ describe("OAuth browser result presentation", () => {
     }
   });
 });
+
+describe("OAuth form CSRF isolation", () => {
+  it("keeps repeated loads and independent native flows valid; expires only the submitted cookie", async () => {
+    const ctx = context();
+    try {
+      await ctx.service.provisionAccount("alice", password);
+      const urls = [authorizeUrl(), authorizeUrl(), authorizeUrl({
+        client_id: MIRA_MOBILE_OAUTH_CLIENT_ID, redirect_uri: MIRA_MOBILE_OAUTH_REDIRECT_URI,
+        state: state + "-mobile",
+      })];
+      const pages = await Promise.all(urls.map(url => ctx.app.inject({ method: "GET", url })));
+      const cookies = pages.map(page => String(page.headers["set-cookie"]).split(";")[0]!);
+      const names = cookies.map(cookie => cookie.split("=")[0]!);
+      expect(new Set(names).size).toBe(3);
+      expect(pages.every(page => page.statusCode === 200)).toBe(true);
+      for (const page of pages) {
+        expect(page.headers["set-cookie"]).toContain("HttpOnly; SameSite=Lax; Max-Age=300");
+      }
+      const submit = (index: number, cookie: string, pass = password) => {
+        const fields = new URLSearchParams(urls[index]!.split("?")[1]);
+        fields.set("csrf_token", cookies[index]!.split("=")[1]!);
+        fields.set("username", "alice");
+        fields.set("password", pass);
+        return ctx.app.inject({ method: "POST", url: "/v1/oauth/authorize",
+          headers: { cookie, accept: "text/html", "content-type": "application/x-www-form-urlencoded" },
+          payload: fields.toString() });
+      };
+      const jar = cookies.join("; ");
+      const wrong = await submit(0, jar, "wrong-password");
+      expect(wrong.statusCode).toBe(401);
+      expect(String(wrong.headers["set-cookie"]).split(";")[0]).toBe(cookies[0]);
+      for (let index = 0; index < cookies.length; index++) {
+        const response = await submit(index, cookies.slice(index).join("; "));
+        expect(response.statusCode).toBe(200);
+        expect(response.body).toContain("授权成功");
+        expect(String(response.headers["set-cookie"]).split(";")[0]).toBe(names[index] + "=");
+        expect(response.headers["set-cookie"]).toContain("Max-Age=0");
+      }
+      for (const cookie of [cookies[1]!, cookies[0] + "; " + cookies[0], names[0] + "=" + cookies[1]!.split("=")[1]]) {
+        const rejected = await submit(0, cookie);
+        expect(rejected.statusCode).toBe(403);
+        expect(rejected.body).toContain("登录表单的安全校验未通过");
+        expect(rejected.body).toContain("OAUTH_INVALID_REQUEST");
+        expect(rejected.body).not.toContain('id="return-app"');
+        expect(rejected.body).not.toContain(cookies[0]!.split("=")[1]!);
+      }
+      expect(ctx.db.prepare("SELECT COUNT(*) AS count FROM oauth_authorization_codes").get()).toMatchObject({ count: 3 });
+    } finally {
+      await ctx.app.close();
+      ctx.db.close();
+    }
+  });
+});
