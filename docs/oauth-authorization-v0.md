@@ -65,8 +65,8 @@ Browser transaction:
    the **existing allowlisted account/password verifier, rate-limit guard,
    and admission checks**. It does *not* mint a Cloud Session for this step.
 4. If accepted, the server creates the existing opaque, short-lived,
-   hash-stored authorization code and responds with HTTP 303 to the exact
-   registered callback, preserving the caller's original `state`.
+   hash-stored authorization code. OPS-058 adds a browser result page for Accept: text/html,
+   with automatic and manual navigation to the exact registered callback. Non-HTML callers retain HTTP 303. Both preserve the caller's original `state`. The successful form cookie expires; result-page navigation does not issue a new code.
 
 No password, Cloud Session or bearer is returned in the authorization redirect, logged, or embedded in a URL. The Web callback performs the code exchange server-side and places the resulting Cloud Session in an authenticated, encrypted HttpOnly cookie owned by Who You; it does not expose that session or the Who You service credential to browser JavaScript. No new browser-session table/cookie is introduced:
 authorization is deliberately a fresh, explicit first-party sign-in per
@@ -93,8 +93,7 @@ contract tests cover this browser protocol without launching Chromium.
 
 ### Success
 
-On successful browser-form POST the endpoint returns `303` with a `Location` to the **registered**
-callback:
+For non-HTML successful form POST the endpoint returns `303` with a `Location` to the **registered** callback; the HTML browser result uses the same exact destination:
 
 ```text
 mira-desktop://oauth/callback?code=mca_v1.<id>.<secret>&state=<original-state>

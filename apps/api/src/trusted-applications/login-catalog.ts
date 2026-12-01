@@ -8,6 +8,8 @@ import {
 
 export interface LoginClient extends FirstPartyOAuthClient {
   displayName?: string;
+  appId?: string;
+  iconUrl?: string;
   origin?: string;
   manifestRevision?: number;
   serviceLabels?: string[];

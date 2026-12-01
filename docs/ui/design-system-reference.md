@@ -8,7 +8,7 @@ pattern is confirmed.
 ## Sources & access
 
 - **System source:** local primitives in `apps/web/src/components/ui/` (CVA + Tailwind v4) on shadcn/Radix foundations.
-- **Token source:** `apps/web/src/styles/globals.css` — raw `--mc-*` custom properties on `:root`, mapped to Tailwind/shadcn through `@theme inline`.
+- **Token source:** `apps/web/public/brand/mira-id/console-tokens.css` — raw `--mc-*` custom properties on `:root`, shared by the Web and OAuth surfaces, mapped to Tailwind/shadcn through `@theme inline`.
 - **Brand source:** [`docs/branding/mira-id/README.md`](../branding/mira-id/README.md) — navy `#151A2C`, ivory `#FFF6ED`, “Soft Minimalism”.
 - **Theming:** light only today. Dark `--mc-*` values exist under `.dark` but nothing toggles them; do not assume a theme switch.
 - **Writable area:** `apps/web/src/{styles,components,pages,app}`. `apps/api` and `packages/contracts` are out of scope for UI work.
@@ -35,7 +35,7 @@ Rules:
 - Ivory is a **brand-asset** colour only; do not use it for UI surfaces, text or selection.
 - UI neutrals are achromatic black / white / gray; do not reintroduce warm cream or beige surfaces.
 - Status hues (green/amber/red/blue) are the exception and keep their semantic meaning.
-- A raw hex belongs in `globals.css` only. Everything else references a token.
+- Raw console token values belong in `console-tokens.css` only. Everything else references a token.
 
 ### Typography
 

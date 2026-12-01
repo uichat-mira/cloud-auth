@@ -71,22 +71,25 @@ async function setup() {
   for (const id of [appA, appB]) {
     await instances.register(bob.account.id, { origin: origin(id), appId: id, appSecret: secret });
   }
-  const authorize = async (id = appA, username = "alice") => {
+  const authorize = async (id = appA, username = "alice", html = false) => {
     const fields = new URLSearchParams({ response_type: "code", client_id: clientId(id),
       redirect_uri: callback(id), state, code_challenge: challenge, code_challenge_method: "S256" });
     const page = await context.app.inject({ method: "GET", url: "/v1/oauth/authorize?" + fields });
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain("Fixture &lt;Mail&gt;");
     expect(page.body).toContain(origin(id));
+    if (manifests.get(origin(id))?.iconUrl) expect(page.body).toContain("/v1/application-brand/" + id);
     const cookie = String(page.headers["set-cookie"]).split(";")[0]!;
     fields.set("csrf_token", cookie.split("=")[1]!);
     fields.set("manifest_revision", String(manifests.get(origin(id))!.manifestRevision));
     fields.set("username", username);
     fields.set("password", password);
     const response = await context.app.inject({ method: "POST", url: "/v1/oauth/authorize",
-      headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: fields.toString() });
-    expect(response.statusCode).toBe(303);
-    const returned = new URL(String(response.headers.location));
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...(html ? { accept: "text/html" } : {}) }, payload: fields.toString() });
+    expect(response.statusCode).toBe(html ? 200 : 303);
+    if (html) expect(response.body).toContain("授权成功");
+    const href = html ? response.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&") : response.headers.location;
+    const returned = new URL(String(href));
     expect(returned.searchParams.get("state")).toBe(state);
     return returned.searchParams.get("code")!;
   };
@@ -122,7 +125,7 @@ describe("V1 registered application OAuth and instance service grants", () => {
     const s = await setup();
     expect(await s.catalog()).toEqual([]);
     const nativeSessions = s.count("sessions"), nativeDevices = s.count("devices");
-    const code = await s.authorize();
+    const code = await s.authorize(appA, "alice", true);
     expect(await s.catalog()).toEqual([]);
     for (const response of [
       await s.exchange(code, appB),
