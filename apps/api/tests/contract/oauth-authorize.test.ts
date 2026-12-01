@@ -58,6 +58,7 @@ async function browserAuthorize(
   username = "alice",
   pass = password,
   formOverrides: Record<string, string> = {},
+  html = false,
 ) {
   const page = await testContext.app.inject({ method: "GET", url });
   expect(page.statusCode).toBe(200);
@@ -78,6 +79,7 @@ async function browserAuthorize(
     headers: {
       "content-type": "application/x-www-form-urlencoded",
       cookie: csrfCookie,
+      ...(html ? { accept: "text/html" } : {}),
     },
     payload: fields.toString(),
   });
@@ -184,9 +186,9 @@ describe("OAuth authorization/callback HTTP contract", () => {
       const page = await testContext.app.inject({ method: "GET", url });
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain("<title>授权 " + client.label + " — Mira ID</title>");
-      expect(page.body).toContain("使用 Mira 账号，授权 <strong>" + client.label + "</strong>。");
+      expect(page.body).toContain("使用 Mira ID 连接 <strong>" + client.label + "</strong>。");
       expect(page.body).toContain('<button type="submit">授权 ' + client.label + "</button>");
-      expect(page.body).toContain("登录成功状态以客户端完成会话兑换后的结果为准");
+      expect(page.body).toContain("最终登录状态以应用完成会话兑换为准");
     }
 
     const response = await testContext.app.inject({ method: "GET", url: authorizeUrl({
@@ -358,5 +360,82 @@ describe("OAuth authorization/callback HTTP contract", () => {
       .toMatchObject({ count: 0 });
     await testContext.app.close();
     testContext.db.close();
+  });
+});
+
+describe("OAuth browser result presentation", () => {
+  it.each([
+    [MIRA_DESKTOP_OAUTH_CLIENT_ID, MIRA_DESKTOP_OAUTH_REDIRECT_URI],
+    [MIRA_MOBILE_OAUTH_CLIENT_ID, MIRA_MOBILE_OAUTH_REDIRECT_URI],
+  ])("offers a safe automatic and manual handoff for %s", async (client_id, redirect_uri) => {
+    const ctx = context();
+    try {
+      await ctx.service.provisionAccount("alice", password);
+      const url = authorizeUrl({ client_id, redirect_uri });
+      const { page, response, csrf } = await browserAuthorize(ctx, url, "alice", password, {}, true);
+      expect(page.body).toContain("/brand/mira-id/svg/mira-id-app.svg");
+      expect(page.body).toContain("/brand/mira-id/console-tokens.css");
+      expect(page.body).toContain("/brand/mira-logo-mark.png");
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-type"]).toContain("text/html");
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["referrer-policy"]).toBe("no-referrer");
+      expect(response.headers["set-cookie"]).toContain("Max-Age=0");
+      expect(response.body).toContain("授权成功");
+      expect(response.body).toContain("完成会话兑换后才算登录成功");
+      expect(response.body).not.toContain(password);
+      expect(response.body).not.toContain(csrf);
+      const href = response.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+      const returned = new URL(href!);
+      expect(returned.protocol + "//" + returned.host + returned.pathname).toBe(redirect_uri);
+      expect(returned.searchParams.get("state")).toBe(state);
+      const code = returned.searchParams.get("code");
+      expect(oauthAuthorizationCodeSchema.safeParse(code).success).toBe(true);
+      expect(response.body.split(code!).length).toBe(2);
+      const nonce = response.body.match(/<script nonce="([^"]+)"/)?.[1];
+      expect(nonce).toBeTruthy();
+      expect(response.headers["content-security-policy"]).toContain("script-src 'nonce-" + nonce + "'");
+      expect(response.body).toContain("window.location.replace(link.href)");
+      const fields = new URLSearchParams(url.split("?")[1]);
+      fields.set("csrf_token", csrf);
+      fields.set("username", "alice");
+      fields.set("password", password);
+      const resubmit = await ctx.app.inject({ method: "POST", url: "/v1/oauth/authorize", headers: {
+        "content-type": "application/x-www-form-urlencoded", accept: "text/html",
+      }, payload: fields.toString() });
+      expect(resubmit.statusCode).toBe(403);
+      expect(resubmit.body).toContain("连接未完成");
+      expect(resubmit.body).not.toContain('id="return-app"');
+      expect(ctx.db.prepare("SELECT COUNT(*) AS count FROM oauth_authorization_codes").get()).toMatchObject({ count: 1 });
+    } finally {
+      await ctx.app.close();
+      ctx.db.close();
+    }
+  });
+
+  it("renders a terminal error without untrusted navigation and returns protocol errors only to a validated callback", async () => {
+    const ctx = context();
+    try {
+      const headers = { accept: "text/html" };
+      const unknown = await ctx.app.inject({ method: "GET", url: authorizeUrl({ redirect_uri: "https://evil.example/callback" }), headers });
+      expect(unknown.statusCode).toBe(400);
+      expect(unknown.body).toContain("连接未完成");
+      expect(unknown.body).toContain("OAUTH_UNAUTHORIZED_CLIENT");
+      expect(unknown.body).not.toContain("evil.example");
+      expect(unknown.body).not.toContain('id="return-app"');
+      expect(unknown.body).not.toContain("<script");
+      const malformed = await ctx.app.inject({ method: "GET", url: authorizeUrl({ response_type: "token" }), headers });
+      expect(malformed.statusCode).toBe(400);
+      expect(malformed.body).toContain("unsupported_response_type");
+      const href = malformed.body.match(/id="return-app" href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+      const callback = new URL(href!);
+      expect(callback.protocol + "//" + callback.host + callback.pathname).toBe(MIRA_DESKTOP_OAUTH_REDIRECT_URI);
+      expect(callback.searchParams.get("error")).toBe("unsupported_response_type");
+      expect(callback.searchParams.get("state")).toBe(state);
+      expect(callback.searchParams.get("code")).toBeNull();
+    } finally {
+      await ctx.app.close();
+      ctx.db.close();
+    }
   });
 });

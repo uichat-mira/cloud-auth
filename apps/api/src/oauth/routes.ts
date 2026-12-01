@@ -145,10 +145,10 @@ function escapeHtml(value: string): string {
   });
 }
 
-function csrfCookie(request: FastifyRequest, value: string): string {
+function csrfCookie(request: FastifyRequest, value: string, maxAge = 300): string {
   const secure = request.protocol === "https" ? "; Secure" : "";
   return CSRF_COOKIE_NAME + "=" + value +
-    "; Path=/v1/oauth/authorize; HttpOnly; SameSite=Lax; Max-Age=300" + secure;
+    "; Path=/v1/oauth/authorize; HttpOnly; SameSite=Lax; Max-Age=" + maxAge + secure;
 }
 
 function validCsrf(request: FastifyRequest, posted: string | undefined): boolean {
@@ -164,6 +164,56 @@ function validCsrf(request: FastifyRequest, posted: string | undefined): boolean
   return received.length === expected.length && timingSafeEqual(received, expected);
 }
 
+const MIRA_ID_LOGO = "/brand/mira-id/svg/mira-id-app.svg";
+const NATIVE_MIRA_LOGO = "/brand/mira-logo-mark.png";
+
+function browserWantsHtml(request: FastifyRequest): boolean {
+  return (request.headers.accept ?? "").split(",").some(part => {
+    const [type, ...parameters] = part.trim().toLowerCase().split(";");
+    const quality = parameters.find(value => value.trim().startsWith("q="));
+    return type === "text/html" && (quality === undefined || Number(quality.trim().slice(2)) > 0);
+  });
+}
+
+function clientIcon(client: LoginClient): string | undefined {
+  if (client.appId && client.iconUrl) return "/v1/application-brand/" + encodeURIComponent(client.appId);
+  if (client.clientId === MIRA_DESKTOP_OAUTH_CLIENT_ID || client.clientId === MIRA_MOBILE_OAUTH_CLIENT_ID) return NATIVE_MIRA_LOGO;
+  return undefined;
+}
+
+function connectionMarks(client: LoginClient): string {
+  const label = oauthClientLabel(client);
+  const icon = clientIcon(client);
+  return '<div class="connection" aria-hidden="true"><span class="mark"><img src="' + MIRA_ID_LOGO + '" alt=""></span>' +
+    '<span class="bridge"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"/></svg></span>' +
+    '<span class="app-mark">' + escapeHtml(Array.from(label)[0] ?? "?") +
+    (icon ? '<img src="' + escapeHtml(icon) + '" alt="" referrerpolicy="no-referrer">' : "") + "</span></div>";
+}
+
+function renderPage(reply: FastifyReply, status: number, title: string, content: string, callback?: string, delay = 1200): FastifyReply {
+  const nonce = callback ? randomBytes(18).toString("base64") : undefined;
+  // The code/state are only in the verified callback link. No external resources,
+  // referrer, cache, raw interpolation into script, or form re-submission.
+  const script = nonce ? '<script nonce="' + nonce + '">(function(){const link=document.getElementById("return-app");if(!link)return;const timer=setTimeout(function(){window.location.replace(link.href)},' + delay + ');link.addEventListener("click",function(){clearTimeout(timer)},{once:true});})();</script>' : "";
+  const page = [
+    "<!doctype html>", '<html lang="zh-CN"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">',
+    "<title>" + escapeHtml(title) + " — Mira ID</title>",
+    '<link rel="icon" href="/brand/mira-id/favicon/favicon-32.png">',
+    '<link rel="stylesheet" href="/brand/mira-id/console-tokens.css">',
+    "<style>" + authorizationStyles + "</style></head><body><main>",
+    '<header class="brand"><img src="' + MIRA_ID_LOGO + '" alt=""><span>Mira ID</span></header>',
+    content, "</main>" + script + "</body></html>",
+  ].join("\n");
+  return noStore(reply).code(status)
+    .header("content-type", "text/html; charset=utf-8")
+    .header("vary", "Accept")
+    .header("content-security-policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'" + (nonce ? "; script-src 'nonce-" + nonce + "'" : ""))
+    .header("x-content-type-options", "nosniff")
+    .send(page);
+}
+
 function renderLoginForm(
   reply: FastifyReply,
   request: FastifyRequest,
@@ -174,25 +224,18 @@ function renderLoginForm(
 ): FastifyReply {
   const csrf = randomBytes(32).toString("base64url");
   const hidden = AUTHORIZATION_QUERY_KEYS.map((key) =>
-    '<input type="hidden" name="' + key + '" value="' +
-    escapeHtml(parameters[key]) + '">'
+    '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
   ).join("\n");
   const clientLabel = escapeHtml(oauthClientLabel(client));
-  const page = [
-    "<!doctype html>",
-    '<html lang="zh-CN"><head><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<meta name="color-scheme" content="light">',
-    "<title>授权 " + clientLabel + " — Mira ID</title>",
-    "<style>" + authorizationStyles + "</style>",
-    "</head><body><main>",
-    '<header class="brand"><span class="mark" aria-hidden="true">M.</span><span>Mira ID</span></header>',
-    '<span class="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="12" rx="2" /><path d="M9 20h6M12 16.5V20"/></svg></span>',
-    '<span class="eyebrow">Mira ID / Authorization</span>',
+  const context = [
+    client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
+    client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
+  ].filter(Boolean).join("");
+  const content = [
+    connectionMarks(client),
     "<h1>登录并授权</h1>",
-    '<p class="lead">使用 Mira 账号，授权 <strong>' + clientLabel + "</strong>。</p>",
-    client.origin ? '<p class="note">应用地址：' + escapeHtml(client.origin) + "</p>" : "",
-    client.serviceLabels?.length ? '<p class="note">本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
+    '<p class="lead">使用 Mira ID 连接 <strong>' + clientLabel + '</strong>。</p>',
+    context ? '<div class="context">' + context + "</div>" : "",
     error ? '<p class="error" role="alert">' + escapeHtml(error) + "</p>" : "",
     '<form method="post" action="/v1/oauth/authorize" autocomplete="on">',
     hidden,
@@ -204,17 +247,45 @@ function renderLoginForm(
     '<input id="oauth-password" type="password" name="password" autocomplete="current-password" required maxlength="1024"></div>',
     '<button type="submit">授权 ' + clientLabel + "</button>",
     "</form>",
-    '<p class="note">密码仅提交给 Mira ID 进行身份验证，不会发送给客户端应用。验证通过后将返回客户端；登录成功状态以客户端完成会话兑换后的结果为准。</p>',
-    "</main></body></html>",
+    '<p class="note">密码仅提交给 Mira ID，不会提供给应用。登录即授权；最终登录状态以应用完成会话兑换为准。</p>',
   ].join("\n");
+  reply.header("set-cookie", csrfCookie(request, csrf));
+  return renderPage(reply, status, "授权 " + oauthClientLabel(client), content);
+}
 
-  return noStore(reply)
-    .code(status)
-    .header("content-type", "text/html; charset=utf-8")
-    .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-    .header("x-content-type-options", "nosniff")
-    .header("set-cookie", csrfCookie(request, csrf))
-    .send(page);
+function renderResultPage(reply: FastifyReply, status: number, success: boolean, options: {
+  client?: LoginClient;
+  callback?: string;
+  errorCode?: string;
+  message?: string;
+}): FastifyReply {
+  const title = success ? "授权成功" : "连接未完成";
+  const icon = success ? '<path d="m6 12 4 4 8-8"/>' : '<path d="M12 6v7m0 4h.01"/>';
+  const label = options.client ? escapeHtml(oauthClientLabel(options.client)) : "应用";
+  const detail = options.errorCode ? '<details><summary>查看错误详情</summary><p><code>' + escapeHtml(options.errorCode) + '</code></p></details>' : "";
+  const content = [
+    options.client ? connectionMarks(options.client) : "",
+    '<div class="result-mark ' + (success ? "success" : "failure") + '" aria-hidden="true"><svg viewBox="0 0 24 24">' + icon + "</svg></div>",
+    "<h1>" + title + "</h1>",
+    '<p class="lead">' + (success
+      ? 'Mira ID 已验证身份并签发授权码，正在返回 <strong>' + label + '</strong>。应用完成会话兑换后才算登录成功。'
+      : escapeHtml(options.message ?? "请从应用重新发起连接。")) + "</p>",
+    detail,
+    options.callback
+      ? '<a class="action" id="return-app" href="' + escapeHtml(options.callback) + '" rel="noreferrer">返回应用</a><p class="note">如果没有自动返回，请点击上方按钮。</p>'
+      : '<a class="action" href="/">返回 Mira ID</a><p class="note">请从原应用重新发起连接。</p>',
+  ].join("\n");
+  return renderPage(reply, status, title, content, options.callback, success ? 1200 : 4000);
+}
+
+function sendAuthorizationError(request: FastifyRequest, reply: FastifyReply, status: number, code: OAuthApiErrorCode, message: string): FastifyReply {
+  if (!browserWantsHtml(request)) return sendApiError(reply, status, code, message);
+  const safeMessage = code === "OAUTH_UNAUTHORIZED_CLIENT"
+    ? "应用尚未登记、已停用，或回调地址不符合登记声明。"
+    : code === "OAUTH_INTERNAL_ERROR"
+      ? "身份服务暂时无法完成连接，请稍后重试。"
+      : "授权请求已失效或不符合要求，请从应用重新发起连接。";
+  return renderResultPage(reply, status, false, { errorCode: code, message: safeMessage });
 }
 
 function parseForm(
@@ -268,8 +339,8 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
     const query = readRawAuthorizationQuery(request.raw.url ?? "/");
 
     if (query.hasDuplicate) {
-      return sendApiError(
-        reply,
+      return sendAuthorizationError(
+        request, reply,
         400,
         "OAUTH_INVALID_REQUEST",
         "Authorization request must not repeat parameters",
@@ -281,8 +352,8 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       query.values.redirect_uri,
     );
     if (!client) {
-      return sendApiError(
-        reply,
+      return sendAuthorizationError(
+        request, reply,
         400,
         "OAUTH_UNAUTHORIZED_CLIENT",
         "OAuth client or redirect URI is not registered",
@@ -293,8 +364,8 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       (candidate) => candidate === query.values.redirect_uri,
     );
     if (!redirectUri) {
-      return sendApiError(
-        reply,
+      return sendAuthorizationError(
+        request, reply,
         400,
         "OAUTH_UNAUTHORIZED_CLIENT",
         "OAuth client or redirect URI is not registered",
@@ -307,13 +378,17 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       const error = oauthAuthorizationCallbackErrorSchema.parse(
         callbackErrorCode(query),
       );
-      return redirect(
-        reply,
-        buildCallbackUrl(redirectUri, {
-          error,
-          ...(errorState.success ? { state: errorState.data } : {}),
-        }),
-      );
+      const callback = buildCallbackUrl(redirectUri, {
+        error,
+        ...(errorState.success ? { state: errorState.data } : {}),
+      });
+      if (browserWantsHtml(request)) {
+        return renderResultPage(reply, 400, false, {
+          client, callback, errorCode: error,
+          message: "应用授权请求不符合要求，请返回应用重新发起连接。",
+        });
+      }
+      return redirect(reply, callback);
     }
 
     return renderLoginForm(reply, request, client, parsed.data);
@@ -321,21 +396,21 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
   app.post("/v1/oauth/authorize", async (request, reply) => {
     const form = parseForm(request);
     if (!form) {
-      return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization form");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization form");
     }
     if (!validCsrf(request, form.csrf_token)) {
-      return sendApiError(reply, 403, "OAUTH_INVALID_REQUEST", "Authorization form validation failed");
+      return sendAuthorizationError(request, reply, 403, "OAUTH_INVALID_REQUEST", "Authorization form validation failed");
     }
 
     const client = oauthService.resolveRegisteredClient(form.client_id, form.redirect_uri);
     if (!client) {
-      return sendApiError(reply, 400, "OAUTH_UNAUTHORIZED_CLIENT", "OAuth client or redirect URI is not registered");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_UNAUTHORIZED_CLIENT", "OAuth client or redirect URI is not registered");
     }
 
     if (client.manifestRevision !== undefined
       ? form.manifest_revision !== String(client.manifestRevision)
       : form.manifest_revision !== undefined) {
-      return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Application declaration changed; restart authorization");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Application declaration changed; restart authorization");
     }
     const parsed = oauthAuthorizationRequestSchema.safeParse({
       response_type: form.response_type,
@@ -346,7 +421,7 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       code_challenge_method: form.code_challenge_method,
     });
     if (!parsed.success) {
-      return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request");
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request");
     }
     if (
       !form.username || form.username.length > 128 ||
@@ -363,11 +438,11 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
         parsed.data,
         client.manifestRevision,
       );
-      // A POST becomes a GET at the native redirect, never forwarding credentials.
-      return noStore(reply).code(303).header("location", buildCallbackUrl(grant.redirectUri, {
-        code: grant.code,
-        state: grant.state,
-      })).send();
+      const callback = buildCallbackUrl(grant.redirectUri, { code: grant.code, state: grant.state });
+      // Expire the form cookie so browser resubmission after success fails closed.
+      reply.header("set-cookie", csrfCookie(request, "", 0));
+      if (browserWantsHtml(request)) return renderResultPage(reply, 200, true, { client, callback });
+      return noStore(reply).code(303).header("location", callback).send();
     } catch (error) {
       if (error instanceof AuthError) {
         if (error.retryAfterSeconds) reply.header("retry-after", String(error.retryAfterSeconds));
@@ -377,10 +452,10 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
             : "Invalid account or password");
       }
       if (error instanceof OAuthError) {
-        return sendApiError(reply, error.statusCode, error.code, error.message);
+        return sendAuthorizationError(request, reply, error.statusCode, error.code, error.message);
       }
       reply.log.error({ err: error }, "oauth browser authorization failed");
-      return sendApiError(reply, 500, "OAUTH_INTERNAL_ERROR", "Authorization request failed");
+      return sendAuthorizationError(request, reply, 500, "OAUTH_INTERNAL_ERROR", "Authorization request failed");
     }
   });
 
