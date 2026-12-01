@@ -202,7 +202,9 @@ function renderPage(reply: FastifyReply, status: number, title: string, content:
   const nonce = callback ? randomBytes(18).toString("base64") : undefined;
   // The code/state are only in the verified callback link. No external resources,
   // referrer, cache, raw interpolation into script, or form re-submission.
-  const script = nonce ? '<script nonce="' + nonce + '">(function(){const link=document.getElementById("return-app");if(!link)return;const timer=setTimeout(function(){window.location.replace(link.href)},' + delay + ');link.addEventListener("click",function(){clearTimeout(timer)},{once:true});})();</script>' : "";
+  // HTTPS navigation is single-flight. A native deep link may be blocked by
+  // browser policy; if the page never leaves, permit one explicit manual retry.
+  const script = nonce ? '<script nonce="' + nonce + '">(function(){const link=document.getElementById("return-app");if(!link)return;let returning=false,manualTried=false,leaving=false;const native=link.protocol!=="https:";function go(manual){if(leaving||(returning&&(!native||!manual||manualTried)))return;returning=true;if(manual)manualTried=true;clearTimeout(timer);window.location.replace(link.href)}const timer=setTimeout(function(){go(false)},' + delay + ');link.addEventListener("click",function(event){event.preventDefault();go(true)});window.addEventListener("pagehide",function(){clearTimeout(timer);leaving=true});})();</script>' : "";
   const page = [
     "<!doctype html>", '<html lang="zh-CN"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',

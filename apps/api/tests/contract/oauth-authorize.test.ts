@@ -396,6 +396,32 @@ describe("OAuth browser result presentation", () => {
       expect(nonce).toBeTruthy();
       expect(response.headers["content-security-policy"]).toContain("script-src 'nonce-" + nonce + "'");
       expect(response.body).toContain("window.location.replace(link.href)");
+      const script = response.body.match(/<script nonce="[^"]+">([^<]+)<\/script>/)?.[1];
+      expect(script).toBeTruthy();
+      for (const automaticFirst of [true, false]) {
+        const navigations: string[] = [];
+        let tick: (() => void) | undefined;
+        let click: ((event: { preventDefault(): void }) => void) | undefined;
+        const link = { href, protocol: returned.protocol, addEventListener: (_: string, listener: typeof click) => { click = listener; } };
+        const window = {
+          location: { replace: (url: string) => navigations.push(url) },
+          addEventListener: () => undefined,
+        };
+        new Function("document", "window", "setTimeout", "clearTimeout", script!)(
+          { getElementById: () => link }, window,
+          (callback: () => void) => { tick = callback; return 1; }, () => undefined,
+        );
+        let prevented = 0;
+        const event = { preventDefault: () => { prevented++; } };
+        if (automaticFirst) tick!();
+        click!(event);
+        tick!(); // even an already queued timer must be harmless
+        click!(event);
+        // If the native automatic launch did not leave the page, a user gesture may retry once.
+        expect(navigations).toEqual(automaticFirst ? [href, href] : [href]);
+        expect(prevented).toBe(2);
+      }
+
       const fields = new URLSearchParams(url.split("?")[1]);
       fields.set("csrf_token", csrf);
       fields.set("username", "alice");
