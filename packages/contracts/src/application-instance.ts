@@ -71,6 +71,13 @@ export const applicationToolGovernanceSchema = z.object({
   confirmationHint: z.literal("recommended").optional(),
 }).strict();
 
+/**
+ * A declared service is identified by its type/protocol identifiers, not by an
+ * MCP allowlist: a registered instance may declare a non-MCP service and still
+ * receive catalog and credential support. Mira does not interpret that
+ * service's own business protocol, and only `type`/`protocol.name` of "mcp"
+ * participate in MCP discovery/tool flows.
+ */
 export const applicationDeclaredServiceSchema = z.object({
   serviceId: serviceIdSchema,
   name: z.string().trim().min(1).max(100),

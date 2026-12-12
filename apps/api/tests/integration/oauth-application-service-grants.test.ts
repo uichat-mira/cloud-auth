@@ -23,11 +23,14 @@ const challenge = computePkceS256Challenge(verifier);
 const state = "fixture-state-0123456789abcdef";
 const appA = "app-fixture-a";
 const appB = "app-fixture-b";
+const appAgent = "app-fixture-agent";
+const agentServiceId = "cloud-pi";
 const secret = "fixture-registration-" + "x".repeat(20);
 const origin = (id: string) => "https://" + id + ".example";
 const clientId = (id: string) => origin(id) + "/oauth-client.json";
 const callback = (id: string) => origin(id) + "/auth/callback";
 const resource = (id: string) => origin(id) + "/mcp";
+const agentResource = (id: string) => origin(id) + "/chat";
 function declaration(id: string, revision = 1, scopes = ["mail.read"]) {
   return applicationManifestSchema.parse({
     schemaVersion: "1", appId: id, projectId: "fixture-mail",
@@ -37,6 +40,18 @@ function declaration(id: string, revision = 1, scopes = ["mail.read"]) {
     services: [{ serviceId: "mail", name: "Mail", type: "mcp",
       protocol: { name: "mcp", version: "2026-07-28", endpoint: resource(id) },
       resource: resource(id), scopes }],
+  });
+}
+/** A non-MCP agent endpoint: discovery and credentials only, no MCP tools. */
+function agentDeclaration(id: string, revision = 1, scopes = ["chat.read"]) {
+  return applicationManifestSchema.parse({
+    schemaVersion: "1", appId: id, projectId: "fixture-agent",
+    name: "Fixture Agent", homeUrl: origin(id), manifestRevision: revision,
+    oauth: { clientId: clientId(id), redirectUris: [callback(id)] },
+    registrationVerification: { endpoint: origin(id) + "/verify" },
+    services: [{ serviceId: agentServiceId, name: "Cloud Pi", type: "agent",
+      protocol: { name: "agent-chat", version: "1", endpoint: agentResource(id) },
+      resource: agentResource(id), scopes }],
   });
 }
 let dir: string | undefined;
@@ -57,7 +72,10 @@ async function setup() {
   await context.service.provisionAccount("bob", password);
   const alice = await createFirstPartySession(context, { username: "alice", password, platform: "mobile" });
   const bob = await createFirstPartySession(context, { username: "bob", password, platform: "mobile" });
-  const manifests = new Map([appA, appB].map(id => [origin(id), declaration(id)]));
+  const manifests = new Map([
+    ...([appA, appB] as const).map(id => [origin(id), declaration(id)] as const),
+    [origin(appAgent), agentDeclaration(appAgent)] as const,
+  ]);
   const instances = new ApplicationInstanceService(context.db, {
     get: async url => ({ status: 200, body: manifests.get(new URL(url).origin) }),
     post: async (url, body) => {
@@ -68,7 +86,7 @@ async function setup() {
         : { status: 403, body: { ok: false } };
     },
   });
-  for (const id of [appA, appB]) {
+  for (const id of [appA, appB, appAgent]) {
     await instances.register(bob.account.id, { origin: origin(id), appId: id, appSecret: secret });
   }
   const authorize = async (id = appA, username = "alice", html = false) => {
@@ -76,7 +94,8 @@ async function setup() {
       redirect_uri: callback(id), state, code_challenge: challenge, code_challenge_method: "S256" });
     const page = await context.app.inject({ method: "GET", url: "/v1/oauth/authorize?" + fields });
     expect(page.statusCode).toBe(200);
-    expect(page.body).toContain("Fixture &lt;Mail&gt;");
+    expect(page.body).toContain(manifests.get(origin(id))!.name
+      .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
     expect(page.body).toContain(origin(id));
     if (manifests.get(origin(id))?.iconUrl) expect(page.body).toContain("/v1/application-brand/" + id);
     const cookie = String(page.headers["set-cookie"]).split(";")[0]!;
@@ -131,6 +150,15 @@ async function setup() {
     method: "POST", url: "/v1/application-services/" + id + "/mail/credential",
     headers: bearer(token), payload: { resource: resource(id), expectedRevision: revision },
   });
+  const agentCredential = (
+    id = appAgent,
+    revision = 1,
+    token = alice.sessionToken,
+    expectedResource = agentResource(id),
+  ) => context.app.inject({
+    method: "POST", url: "/v1/application-services/" + id + "/" + agentServiceId + "/credential",
+    headers: bearer(token), payload: { resource: expectedResource, expectedRevision: revision },
+  });
   const appSession = (token: string) => context.app.inject({
     method: "GET", url: "/v1/oauth/application-session", headers: bearer(token),
   });
@@ -140,7 +168,7 @@ async function setup() {
     method: "POST", url: "/v1/account/applications/" + appA + "/status",
     headers: bearer(token), payload: { disabled },
   });
-  return { context, alice, bob, authorize, exchange, catalog, credential, appSession, count, status, instances, manifests };
+  return { context, alice, bob, authorize, exchange, catalog, credential, agentCredential, appSession, count, status, instances, manifests };
 }
 
 describe("V1 registered application OAuth and instance service grants", () => {
@@ -184,6 +212,95 @@ describe("V1 registered application OAuth and instance service grants", () => {
     expect((await s.exchange(code)).statusCode).toBe(400);
     expect((await s.exchange(await s.authorize(appB), appB)).statusCode).toBe(200);
     expect((await s.catalog()).map(x => x.appId)).toEqual([appA, appB]);
+  });
+
+  it("declares and serves a non-MCP agent service through the same registration, catalog and credential contract", async () => {
+    const s = await setup();
+    const registered = s.instances.get(s.bob.account.id, appAgent);
+    expect(registered.manifest.services).toEqual([
+      expect.objectContaining({
+        serviceId: agentServiceId,
+        type: "agent",
+        protocol: { name: "agent-chat", version: "1", endpoint: agentResource(appAgent) },
+      }),
+    ]);
+    expect(await s.catalog()).toEqual([]);
+
+    expect((await s.exchange(await s.authorize(appAgent), appAgent)).statusCode).toBe(200);
+    const entries = await s.catalog();
+    const entry = entries.find((service) => service.appId === appAgent);
+    expect(entry).toMatchObject({
+      appId: appAgent,
+      projectId: "fixture-agent",
+      appName: "Fixture Agent",
+      serviceId: agentServiceId,
+      name: "Cloud Pi",
+      type: "agent",
+      protocol: { name: "agent-chat", version: "1", endpoint: agentResource(appAgent) },
+      resource: agentResource(appAgent),
+      scopes: ["chat.read"],
+      revision: 1,
+      manifestRevision: 1,
+    });
+    // The server must not coerce or relabel a non-MCP declaration as an MCP
+    // service. A terminal's MCP discovery selection therefore cannot match it.
+    expect(entry?.type).not.toBe("mcp");
+    expect(entry?.protocol.name).not.toBe("mcp");
+    expect(entries.filter((service) => service.type === "mcp" && service.protocol.name === "mcp"))
+      .toEqual([]);
+
+    const ticket = applicationServiceCredentialSchema.parse((await s.agentCredential()).json());
+    expect(ticket).toMatchObject({
+      appId: appAgent,
+      serviceId: agentServiceId,
+      resource: agentResource(appAgent),
+      revision: 1,
+      scopes: ["chat.read"],
+    });
+    expect(verifyApplicationServiceCredential(ticket.token, {
+      issuer: SERVICE_CREDENTIAL_ISSUER,
+      expectedApplication: { appId: appAgent, serviceId: agentServiceId, resource: agentResource(appAgent) },
+      publicKeys: trustedServiceCredentialKeys(s.context),
+    }).claims).toMatchObject({
+      sub: s.alice.account.id,
+      aud: agentResource(appAgent),
+      app_id: appAgent,
+      service_id: agentServiceId,
+      resource: agentResource(appAgent),
+      scope: ["chat.read"],
+    });
+
+    // The negative matrix is unchanged for a non-MCP service.
+    expect((await s.agentCredential(appAgent, 1, s.alice.sessionToken, origin(appAgent) + "/other"))
+      .statusCode).toBe(404);
+    expect((await s.agentCredential(appAgent, 2)).statusCode).toBe(409);
+    expect((await s.agentCredential(appAgent, 1, s.bob.sessionToken)).statusCode).toBe(404);
+
+    expect((await s.context.app.inject({
+      method: "POST", url: "/v1/application-services/" + appAgent + "/" + agentServiceId + "/revoke",
+      headers: bearer(s.alice.sessionToken),
+      payload: { resource: agentResource(appAgent), expectedRevision: 1 },
+    })).statusCode).toBe(200);
+    expect((await s.catalog()).some((service) => service.appId === appAgent)).toBe(false);
+    expect((await s.agentCredential(appAgent, 1)).statusCode).toBe(404);
+
+    // A new declaration invalidates the old grant exactly as for MCP services.
+    expect((await s.exchange(await s.authorize(appAgent), appAgent)).statusCode).toBe(200);
+    s.manifests.set(origin(appAgent), agentDeclaration(appAgent, 2, ["chat.read", "chat.write"]));
+    await s.instances.register(s.bob.account.id, { origin: origin(appAgent), appId: appAgent, appSecret: secret });
+    expect((await s.catalog()).some((service) => service.appId === appAgent)).toBe(false);
+    const stale = await s.agentCredential(appAgent, 3);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: { code: "APPLICATION_SERVICE_DECLARATION_CHANGED" } });
+
+    expect((await s.exchange(await s.authorize(appAgent), appAgent)).statusCode).toBe(200);
+    expect((await s.catalog()).find((service) => service.appId === appAgent)).toMatchObject({
+      type: "agent",
+      revision: 4,
+      manifestRevision: 2,
+      scopes: ["chat.read", "chat.write"],
+    });
+    expect((await s.agentCredential(appAgent, 4)).statusCode).toBe(200);
   });
 
   it("projects per-instance icons and refreshes them without changing authorization", async () => {

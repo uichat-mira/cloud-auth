@@ -83,4 +83,39 @@ describe("application instance V1 contract", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("accepts and preserves service types beyond mcp without treating them as MCP tools", () => {
+    const agent = {
+      ...service,
+      serviceId: "cloud-pi",
+      name: "Cloud Pi",
+      type: "agent",
+      protocol: { name: "agent-chat", version: "1", endpoint: origin + "/chat" },
+      resource: origin + "/chat",
+      scopes: ["chat.read"],
+      capabilities: undefined,
+      toolGovernance: undefined,
+    };
+    const parsed = applicationManifestSchema.parse({ ...manifest, services: [service, agent] });
+    expect(parsed.services.map(({ serviceId, type, protocol }) => [serviceId, type, protocol.name]))
+      .toEqual([["mail", "mcp", "mcp"], ["cloud-pi", "agent", "agent-chat"]]);
+    expect(parsed.services[1]).toMatchObject({
+      protocol: { name: "agent-chat", version: "1", endpoint: origin + "/chat" },
+      resource: origin + "/chat",
+      scopes: ["chat.read"],
+    });
+
+    // Type is a service-type identifier, not a free-form string and not an
+    // allowlist of currently implemented protocols.
+    for (const type of ["MCP", "agent chat", "", "agent/chat"]) {
+      expect(applicationManifestSchema.safeParse({
+        ...manifest,
+        services: [{ ...service, type }],
+      }).success).toBe(false);
+    }
+    expect(applicationManifestSchema.safeParse({
+      ...manifest,
+      services: [{ ...service, type: "future-service-type" }],
+    }).success).toBe(true);
+  });
 });

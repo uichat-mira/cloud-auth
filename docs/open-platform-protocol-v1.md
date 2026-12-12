@@ -108,6 +108,7 @@ Accept: application/json
 - schemaVersion 是 Mira 应用声明协议版本；manifestRevision 是实例声明修订；protocol.version 是对应服务协议的版本，不能混用。MCP 示例采用截至 2026-11-25 的最新稳定官方版本 2026-07-28；新接入随官方稳定版本演进，既有 2025-11-25 消费链路仅属迁移兼容，不是新接入目标。
 - APP_ID 是 Mira 应用实例身份；OAuth client_id 是 OAuth 客户端身份，两者可以不同，必须由经过验证的登记记录建立唯一绑定。使用 HTTPS client_id URL 是 CIMD 候选，非现行 V0 支持项。
 - type 指服务类型；protocol 描述标准连接协议。`capabilities`、`toolGovernance`、`extensions` 是 Mira 外层声明字段，与 MCP 官方 capabilities.extensions、_meta 无关，不注入或改写 MCP 消息。服务内 `toolRefs` / `toolRef` 的值必须精确匹配该服务标准 `tools/list` 返回的 MCP tool name；其规范身份由外层上下文解析为 `(APP_ID, serviceId, MCP tool name)`。工具参数 schema、annotations、分页与能力发现以标准协议及服务实际响应为准，不在 Mira ID 复制 Tool Schema。外层治理信息见 §5.2。
+- `type` 与 `protocol.name` 只要求服务类型标识形状（小写字母开头，可含数字与连字符），**不设 `mcp` 白名单**。非 `mcp` 类型（例如 `agent`）当前也可以完成登记、出现在授权目录并按其 `resource` 取得短期凭据；这仅说明发现与凭据成立，不表示 Mira 解释或代理该类型自己的业务协议。除 `mcp` 外没有已冻结的类型语义；未知或非 MCP 类型不得被当作 MCP 服务做 discovery、`tools/list` 或 `tools/call`。该澄清不新增目录字段或错误码，也不改变 `schemaVersion` 与既有错误语义。
 - targets 只是实例声明的适用环境；消费端按支持的类型、协议版本、授权和本地能力治理取交集。未知类型可以显示元数据，不自动调用、不被当作 MCP。不要为尚未出现的类型规定实现。
 - 同一项目的第二个实例具有不同 origin、APP_ID、OAuth client_id、资源地址；服务的 local serviceId 可以相同。
 
@@ -221,6 +222,12 @@ Mira V1 不定义 R0–R4、Low/Medium/High 等单轴风险等级。外层 `tool
 Mira Runtime 的实际调用判断至少综合：账号/OAuth 与业务权限、服务端实际可用性、标准 MCP ToolAnnotations、Mira riskHints、当前调用参数与上下文、以及本地用户/设备策略。外层治理声明只能提供上下文，不能扩大权限。
 
 因此，标准 MCP Client 在合法授权下仍可完全不理解 Mira 声明而正常互操作；Mira Client 也不得要求服务修改 MCP wire protocol。其他服务类型未来可定义自己的工具/操作引用 profile，但不得把本节的 MCP toolRef 规则冒充成通用协议。
+
+### 5.3 非 MCP 服务类型：只做发现与凭据
+
+`type` / `protocol` 不是 MCP 专属字段。已登记实例可以声明非 MCP 的 agent 型服务；Mira ID 只负责把它投影到授权目录并按精确 `resource` 签发短期凭据，不改写其 `type`、`protocol`、`endpoint`、`resource` 或 `scopes`。非 MCP 条目仍使用同一 canonical 身份 `APP_ID + serviceId + resource`，取票校验（`aud = resource`、grant 与当前声明及修订精确一致）与 MCP 服务完全相同。
+
+这不定义 agent 型服务的多轮会话、记忆或工具语义，也不代表 Mira 终端会调用它。MCP client 的 discovery、`tools/list`、`tools/call` 链路只消费 `type` 与 `protocol.name` 均为 `mcp` 的服务；其他类型只能作为元数据展示，除非未来工作项单独冻结其消费合同。
 
 ## 6. 参考标准与边界
 
