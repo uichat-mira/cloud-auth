@@ -3,6 +3,7 @@ import {
   SERVICE_CREDENTIAL_ISSUER,
   applicationServiceBindingRequestSchema,
   applicationServiceCatalogEntrySchema,
+  applicationServiceCatalogSchema,
   applicationServiceClaimsSchema,
   applicationServiceCredentialSchema,
   serviceCredentialClaimsSchema,
@@ -63,6 +64,48 @@ describe("instance application service V1 contract", () => {
       applicationServiceCatalogEntrySchema.safeParse({ ...entry, resource: "http://mail" })
         .success,
     ).toBe(false);
+  });
+
+  it("carries a non-MCP agent declaration through the catalog shape without MCP semantics", () => {
+    const agent = {
+      appId: "app-agent-instance-0001",
+      projectId: "fixture-agent",
+      serviceId: "cloud-pi",
+      name: "Cloud Pi",
+      appName: "Fixture Agent",
+      type: "agent",
+      protocol: { name: "agent-chat", version: "1", endpoint: "https://agent.example/chat" },
+      resource: "https://agent.example/chat",
+      scopes: ["chat.read"],
+      revision: 1,
+      manifestRevision: 1,
+    };
+    const parsed = applicationServiceCatalogEntrySchema.parse(agent);
+    expect(parsed).toMatchObject({
+      type: "agent",
+      protocol: agent.protocol,
+      resource: agent.resource,
+      scopes: ["chat.read"],
+      revision: 1,
+      manifestRevision: 1,
+    });
+    expect(parsed.type).not.toBe("mcp");
+    expect(parsed.protocol.name).not.toBe("mcp");
+    expect(applicationServiceCatalogSchema.parse({
+      services: [{
+        appId: "app-a-instance-0001", projectId: "fixture", serviceId: "mail", name: "Mail",
+        appName: "Fixture Mail App", type: "mcp",
+        protocol: { name: "mcp", version: "2026-07-28", endpoint: resource },
+        resource, scopes: ["mail.read"], revision: 1, manifestRevision: 1,
+      }, parsed],
+    }).services.map(({ serviceId, type, protocol }) => [serviceId, type, protocol.name]))
+      .toEqual([["mail", "mcp", "mcp"], ["cloud-pi", "agent", "agent-chat"]]);
+
+    // The catalog keeps the declaration's own type instead of normalizing it.
+    expect(applicationServiceCatalogEntrySchema.safeParse({ ...agent, type: undefined }).success)
+      .toBe(false);
+    expect(applicationServiceCatalogEntrySchema.safeParse({ ...agent, protocol: undefined }).success)
+      .toBe(false);
   });
 
   it("rejects bare serviceId and caller-supplied authority in the binding request", () => {
