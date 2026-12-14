@@ -54,25 +54,34 @@ GET /v1/oauth/authorize?response_type=code&client_id=mira-desktop
 
 Browser transaction:
 
-1. GET validates the exact client/redirect and PKCE parameters, then renders a
-   minimal self-contained HTML form; it issues a fresh unpredictable CSRF token
-   as a scoped, HttpOnly, SameSite=Lax cookie (Secure over HTTPS).
-2. The form posts the same validated parameters, username, password, and
-   matching CSRF field as `application/x-www-form-urlencoded` to
-   `POST /v1/oauth/authorize`. No JavaScript or actual browser test runner
-   is required; a normal HTML form works in external browsers.
-3. The server verifies CSRF and request integrity, then authenticates using
-   the **existing allowlisted account/password verifier, rate-limit guard,
-   and admission checks**. It does *not* mint a Cloud Session for this step.
-4. If accepted, the server creates the existing opaque, short-lived,
+1. GET validates the exact client/redirect and PKCE parameters. If the browser
+   already has an active OPS-061 Mira ID browser identity cookie, the server
+   renders a consent page that names the signed-in account, the requesting app,
+   and the exact callback; no password is requested and no code is issued yet.
+   If there is no valid identity, it renders a minimal self-contained
+   account/password form and issues a fresh unpredictable CSRF token as a
+   scoped, HttpOnly, SameSite=Lax cookie (Secure over HTTPS).
+2. The form posts the same validated parameters and a matching CSRF field as
+   `application/x-www-form-urlencoded` to `POST /v1/oauth/authorize`. A consent
+   submit also carries `decision=authorize`; `decision=deny` returns
+   `error=access_denied` to the already validated callback. No JavaScript or
+   actual browser test runner is required; a normal HTML form works in external
+   browsers.
+3. The server verifies CSRF and request integrity. Password submission uses the
+   **existing allowlisted account/password verifier, rate-limit guard, and
+   admission checks**. A consent submission resolves the HttpOnly browser
+   identity and never trusts a caller-supplied bearer as an authorization
+   decision. It does *not* mint a Cloud Session for this step.
+4. Identity authentication and application authorization stay separate: an
+   existing browser cookie only skips the password; the user still confirms the
+   specific application authorization. A successful password submission also
+   establishes the OPS-061 browser identity, so the next registered application
+   can reuse the same browser login.
+5. If accepted, the server creates the existing opaque, short-lived,
    hash-stored authorization code. OPS-058 adds a browser result page for Accept: text/html,
    with automatic and manual navigation to the exact registered callback. Non-HTML callers retain HTTP 303. Both preserve the caller's original `state`. The successful form cookie expires; result-page navigation does not issue a new code.
 
-No password, Cloud Session or bearer is returned in the authorization redirect, logged, or embedded in a URL. The Web callback performs the code exchange server-side and places the resulting Cloud Session in an authenticated, encrypted HttpOnly cookie owned by Who You; it does not expose that session or the Who You service credential to browser JavaScript. No new browser-session table/cookie is introduced:
-authorization is deliberately a fresh, explicit first-party sign-in per
-request for this minimal V0 boundary. Portal `sessionStorage` is not used
-or silently elevated to OAuth authorization. UX / SSO enhancements belong
-to future independently authorized work, not OPS-016.
+No password, Cloud Session or bearer is returned in the authorization redirect, logged, or embedded in a URL. The Web callback performs the code exchange server-side and places the resulting application credential in its own authenticated boundary; it does not expose that credential to browser JavaScript. The OPS-061 browser identity cookie is `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, scoped to the Mira ID origin, and never readable by the application or by browser JavaScript. It is not a Cloud Session and does not replace the application's own login session. Pending browser authorization returns normal login, consent, expiry, cancellation, and callback-error pages.
 
 Missing or incorrect CSRF, duplicate/unknown POST fields, invalid request,
 unregistered callback, wrong credentials, blocked/disabled accounts all fail

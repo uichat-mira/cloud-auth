@@ -16,9 +16,14 @@ function createClient(overrides: Partial<CloudAuthClient> = {}): CloudAuthClient
   return {
     login: async () => issuedSession("token-1"),
     getSession: async () => ({ account, expiresAt }),
+    hasBrowserSession: () => false,
+    restoreBrowserSession: async () => {
+      throw new CloudAuthError(createAuthFailure("reauth_required"));
+    },
     renewSession: async () => issuedSession("token-2"),
     changePassword: async () => undefined,
     logout: async () => undefined,
+    logoutBrowserSession: async () => undefined,
     ...overrides,
   };
 }
@@ -140,11 +145,16 @@ describe("auth-backed route components", () => {
         return issuedSession("token-1");
       },
       getSession: async () => ({ account, expiresAt }),
+      hasBrowserSession: () => false,
+      restoreBrowserSession: async () => {
+        throw new CloudAuthError(createAuthFailure("reauth_required"));
+      },
       renewSession: async () => issuedSession("token-2"),
       changePassword: async () => undefined,
       logout: async (token) => {
         logoutToken = token;
       },
+      logoutBrowserSession: async () => undefined,
     };
 
     const storage = createMemoryStorage();

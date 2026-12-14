@@ -46,7 +46,7 @@ async function startGrantsBackend() {
   const server = createServer(async (request, response) => {
     requests.push(`${request.method ?? "GET"} ${request.url ?? "/"}`);
 
-    if (request.method === "POST" && request.url === "/v1/auth/login") {
+    if (request.method === "POST" && request.url === "/v1/auth/browser/login") {
       const body = await readJson(request);
       if (body.username !== "pilot" || body.password !== password) {
         sendAuthError(response, 401, "AUTH_INVALID_CREDENTIALS");

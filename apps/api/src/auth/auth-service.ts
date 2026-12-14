@@ -13,6 +13,16 @@ import {
   parseSessionToken,
   verifySessionSecret,
 } from "../security/session-token.js";
+import {
+  hashBrowserCsrfToken,
+  issueBrowserCsrfToken,
+  issueBrowserSessionToken,
+  parseBrowserSessionToken,
+  verifyBrowserCsrfToken,
+  verifyBrowserSessionSecret,
+} from "../security/browser-session-token.js";
+
+const DEFAULT_BROWSER_SESSION_MAX_TTL_SECONDS = 90 * 24 * 60 * 60;
 
 export type AuthErrorCode =
   | "AUTH_INVALID_CREDENTIALS"
@@ -38,15 +48,44 @@ export class AuthError extends Error {
 
 export interface AuthServiceOptions {
   sessionTtlSeconds: number;
+  /** Sliding idle lifetime for the browser SSO identity session. */
+  browserSessionIdleTtlSeconds?: number;
+  /** Absolute cap for the browser SSO identity session. */
+  browserSessionMaxTtlSeconds?: number;
+}
+
+export type VerifiedBrowserAccount = AccountIdentity & { passwordVersion: number };
+
+export interface IssuedBrowserSession {
+  sessionId: string;
+  sessionToken: string;
+  csrfToken: string;
+  account: AccountIdentity;
+  expiresAt: string;
+}
+
+export interface ResolvedBrowserSession {
+  sessionId: string;
+  sessionToken: string;
+  account: AccountIdentity;
+  expiresAt: string;
 }
 
 export class AuthService {
+  private readonly browserSessionIdleTtlSeconds: number;
+  private readonly browserSessionMaxTtlSeconds: number;
+
   constructor(
     private readonly repository: AuthRepository,
     private readonly passwordHasher: PasswordHasher,
     private readonly loginGuard: LoginGuard,
     private readonly options: AuthServiceOptions,
-  ) {}
+  ) {
+    this.browserSessionIdleTtlSeconds =
+      options.browserSessionIdleTtlSeconds ?? options.sessionTtlSeconds;
+    this.browserSessionMaxTtlSeconds =
+      options.browserSessionMaxTtlSeconds ?? DEFAULT_BROWSER_SESSION_MAX_TTL_SECONDS;
+  }
 
   async login(
     username: string,
@@ -121,7 +160,7 @@ export class AuthService {
    * Uses the same password hasher and login guard as Cloud Session login,
    * but never issues or exposes a Cloud Session to a browser/native client.
    */
-  async authenticate(username: string, password: string, ip: string): Promise<AccountIdentity> {
+  async authenticate(username: string, password: string, ip: string): Promise<VerifiedBrowserAccount> {
     let normalized: string;
     try {
       normalized = normalizeUsername(username);
@@ -141,8 +180,12 @@ export class AuthService {
       if (!account || !passwordValid || !account.isAllowed || account.disabledAt) {
         throw new AuthError("AUTH_INVALID_CREDENTIALS", 401, "Invalid account or password");
       }
+      // Recheck after asynchronous password verification; a reset invalidates it.
+      const current = this.repository.findAccountById(account.id);
+      if (!current || current.passwordVersion !== account.passwordVersion ||
+          !current.isAllowed || current.disabledAt) throw reauthRequired();
       this.loginGuard.resetAfterSuccess(account.usernameNormalized);
-      return publicAccount(account);
+      return { ...publicAccount(current), passwordVersion: current.passwordVersion };
     } finally {
       guard.releaseHashSlot();
     }
@@ -160,11 +203,181 @@ export class AuthService {
     };
   }
 
+  /**
+   * Establish the first-party browser identity session. This is deliberately
+   * not a Cloud Session: it authenticates the browser for SSO consent and can
+   * mint the Portal's normal bearer session without exposing the cookie secret.
+   */
+  createBrowserSession(verified: VerifiedBrowserAccount): IssuedBrowserSession {
+    const account = this.repository.findAccountById(verified.id);
+    if (!account || account.passwordVersion !== verified.passwordVersion ||
+        !account.isAllowed || account.disabledAt) throw reauthRequired();
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const absoluteExpiresAt = new Date(
+      now.getTime() + this.browserSessionMaxTtlSeconds * 1000,
+    ).toISOString();
+    const expiresAt = this.browserExpiresAt(now, absoluteExpiresAt);
+    const issued = issueBrowserSessionToken();
+    const csrfToken = issueBrowserCsrfToken();
+
+    const created = this.repository.createBrowserSession(
+      issued.id,
+      account.id,
+      verified.passwordVersion,
+      issued.secretHash,
+      hashBrowserCsrfToken(csrfToken),
+      nowIso,
+      expiresAt,
+      absoluteExpiresAt,
+    );
+    if (!created) throw reauthRequired();
+
+    return {
+      sessionId: issued.id,
+      sessionToken: issued.token,
+      csrfToken,
+      account: publicAccount(account),
+      expiresAt,
+    };
+  }
+
+  /**
+   * Resolve and slide the browser identity session. Callers that mutate state
+   * also pass the double-submit CSRF token, which must match the stored hash.
+   */
+  resolveBrowserSession(
+    token: string,
+    options: { rotate?: boolean; csrfToken?: string } = {},
+  ): ResolvedBrowserSession {
+    const parsed = parseBrowserSessionToken(token);
+    if (!parsed) throw reauthRequired();
+
+    const record = this.repository.findBrowserSessionWithAccount(parsed.id);
+    if (!record) throw reauthRequired();
+    if (!verifyBrowserSessionSecret(parsed.secret, record.session.secretHash)) {
+      throw reauthRequired();
+    }
+    if (record.session.revokedAt) throw reauthRequired();
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    if (
+      Date.parse(record.session.expiresAt) <= now.getTime() ||
+      Date.parse(record.session.absoluteExpiresAt) <= now.getTime()
+    ) {
+      throw reauthRequired();
+    }
+    if (!record.account.isAllowed || record.account.disabledAt) throw reauthRequired();
+    if (
+      options.csrfToken !== undefined &&
+      !verifyBrowserCsrfToken(options.csrfToken, record.session.csrfHash)
+    ) {
+      throw reauthRequired();
+    }
+
+    const expiresAt = this.browserExpiresAt(now, record.session.absoluteExpiresAt);
+    let nextToken = token;
+
+    if (options.rotate) {
+      const rotated = issueBrowserSessionToken(record.session.id);
+      if (
+        !this.repository.rotateBrowserSession(
+          record.session.id,
+          record.session.secretHash,
+          rotated.secretHash,
+          nowIso,
+          expiresAt,
+        )
+      ) {
+        throw reauthRequired();
+      }
+      nextToken = rotated.token;
+    } else if (!this.repository.touchBrowserSession(record.session.id, nowIso, expiresAt)) {
+      throw reauthRequired();
+    }
+
+    return {
+      sessionId: record.session.id,
+      sessionToken: nextToken,
+      account: publicAccount(record.account),
+      expiresAt,
+    };
+  }
+
+  revokeBrowserSession(token: string, reason = "logout"): boolean {
+    const parsed = parseBrowserSessionToken(token);
+    if (!parsed) return false;
+    const record = this.repository.findBrowserSessionWithAccount(parsed.id);
+    if (!record) return false;
+    if (!verifyBrowserSessionSecret(parsed.secret, record.session.secretHash)) return false;
+    this.repository.revokeBrowserSession(parsed.id, reason, new Date().toISOString());
+    return true;
+  }
+
+  /**
+   * Mint the Portal's existing Cloud Session after a browser identity has been
+   * verified. Native clients keep using password/OAuth login and never receive
+   * this path implicitly.
+   */
+  issueSessionForBrowser(
+    browser: IssuedBrowserSession | ResolvedBrowserSession,
+    existingToken?: string,
+  ): IssuedCloudSession {
+    const account = browser.account;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAt = new Date(Math.min(
+      now.getTime() + this.options.sessionTtlSeconds * 1000,
+      Date.parse(browser.expiresAt),
+    )).toISOString();
+    // Only the verified cookie can extend a Portal bearer, and only one linked
+    // to that exact browser identity. Preserve valid in-flight requests.
+    const parsed = existingToken ? parseSessionToken(existingToken) : null;
+    if (parsed && existingToken) {
+      const existing = this.repository.findSessionWithAccount(parsed.id);
+      if (existing?.session.browserSessionId === browser.sessionId &&
+          verifySessionSecret(parsed.secret, existing.session.secretHash) &&
+          this.repository.extendPortalSession(parsed.id, browser.sessionId, existing.session.secretHash, expiresAt, nowIso)) {
+        return { sessionToken: existingToken, account, expiresAt, deviceId: null };
+      }
+    }
+    const issued = issueSessionToken();
+    const created = this.repository.createPortalSession(
+      issued.id, browser.sessionId, issued.secretHash, expiresAt, nowIso,
+    );
+    if (!created) throw reauthRequired();
+
+    return {
+      sessionToken: issued.token,
+      account,
+      expiresAt,
+      deviceId: null,
+    };
+  }
+
+  private browserExpiresAt(now: Date, absoluteExpiresAt: string): string {
+    return new Date(
+      Math.min(
+        now.getTime() + this.browserSessionIdleTtlSeconds * 1000,
+        Date.parse(absoluteExpiresAt),
+      ),
+    ).toISOString();
+  }
+
   renewSession(token: string): IssuedCloudSession {
     const authenticated = this.requireSession(token);
     const now = new Date();
     const nowIso = now.toISOString();
-    const expiresAt = new Date(now.getTime() + this.options.sessionTtlSeconds * 1000).toISOString();
+    const browser = authenticated.session.browserSessionId
+      ? this.repository.findBrowserSessionWithAccount(authenticated.session.browserSessionId)
+      : null;
+    if (authenticated.session.browserSessionId && (!browser || browser.session.revokedAt)) throw reauthRequired();
+    const expiresAt = new Date(Math.min(
+      now.getTime() + this.options.sessionTtlSeconds * 1000,
+      browser ? Date.parse(browser.session.expiresAt) : Infinity,
+    )).toISOString();
     const issued = issueSessionToken(authenticated.session.id);
 
     const rotated = this.repository.rotateSession(
@@ -311,6 +524,13 @@ export class AuthService {
     if (record.session.revokedAt) throw reauthRequired();
     if (Date.parse(record.session.expiresAt) <= Date.now()) throw reauthRequired();
     if (!record.account.isAllowed || record.account.disabledAt) throw reauthRequired();
+
+    if (record.session.browserSessionId !== null) {
+      const browser = this.repository.findBrowserSessionWithAccount(record.session.browserSessionId);
+      if (!browser || browser.session.revokedAt || browser.account.id !== record.account.id ||
+          Date.parse(browser.session.expiresAt) <= Date.now() ||
+          Date.parse(browser.session.absoluteExpiresAt) <= Date.now()) throw reauthRequired();
+    }
 
     if (record.session.deviceId !== null) {
       if (record.session.deviceAccountId !== record.session.accountId) throw reauthRequired();

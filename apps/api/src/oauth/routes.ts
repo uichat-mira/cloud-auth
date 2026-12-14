@@ -14,7 +14,15 @@ import {
 } from "@uichat-mira/cloud-auth-contracts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { AuthError } from "../auth/auth-service.js";
+import { AuthError, type AuthService, type ResolvedBrowserSession } from "../auth/auth-service.js";
+import {
+  BROWSER_CSRF_COOKIE,
+  browserCsrfCookie,
+  browserSessionCookie,
+  readBrowserSessionToken,
+  readCookie,
+  setCookies,
+} from "../auth/browser-cookies.js";
 import { OAuthError } from "./errors.js";
 import { authorizationStyles } from "./authorization-styles.js";
 import type { OAuthService } from "./oauth-service.js";
@@ -112,6 +120,8 @@ const FORM_FIELDS = new Set<string>([
   "password",
   CSRF_FIELD_NAME,
   "manifest_revision",
+  "decision",
+  "browser_session_id",
 ]);
 const TOKEN_FORM_FIELDS = new Set<string>([
   "grant_type",
@@ -237,6 +247,10 @@ function renderLoginForm(
     '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
   ).join("\n");
   const clientLabel = escapeHtml(oauthClientLabel(client));
+  const cancel = buildCallbackUrl(parameters.redirect_uri, {
+    error: "access_denied",
+    state: parameters.state,
+  });
   const context = [
     client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
     client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
@@ -257,10 +271,105 @@ function renderLoginForm(
     '<input id="oauth-password" type="password" name="password" autocomplete="current-password" required maxlength="1024"></div>',
     '<button type="submit">授权 ' + clientLabel + "</button>",
     "</form>",
+    '<a class="cancel" href="' + escapeHtml(cancel) + '">取消并返回应用</a>',
     '<p class="note">密码仅提交给 Mira ID，不会提供给应用。登录即授权；最终登录状态以应用完成会话兑换为准。</p>',
   ].join("\n");
   reply.header("set-cookie", csrfCookie(request, csrf));
   return renderPage(reply, status, "授权 " + oauthClientLabel(client), content);
+}
+
+function renderConsentForm(
+  reply: FastifyReply,
+  request: FastifyRequest,
+  client: LoginClient,
+  parameters: OAuthAuthorizationRequest,
+  browser: ResolvedBrowserSession,
+  csrf = randomBytes(32).toString("base64url"),
+): FastifyReply {
+  const hidden = AUTHORIZATION_QUERY_KEYS.map((key) =>
+    '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
+  ).join("\n");
+  const clientLabel = escapeHtml(oauthClientLabel(client));
+  const cancel = buildCallbackUrl(parameters.redirect_uri, {
+    error: "access_denied",
+    state: parameters.state,
+  });
+  const context = [
+    client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
+    client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
+  ].filter(Boolean).join("");
+  const content = [
+    connectionMarks(client),
+    "<h1>确认授权</h1>",
+    '<p class="lead">已登录 Mira ID 账号 <strong>' + escapeHtml(browser.account.username) + '</strong>，继续连接 <strong>' + clientLabel + "</strong>。</p>",
+    context ? '<div class="context">' + context + "</div>" : "",
+    '<form method="post" action="/v1/oauth/authorize">',
+    hidden,
+    client.manifestRevision !== undefined ? '<input type="hidden" name="manifest_revision" value="' + client.manifestRevision + '">' : "",
+    '<input type="hidden" name="' + CSRF_FIELD_NAME + '" value="' + csrf + '">',
+    '<input type="hidden" name="decision" value="authorize">',
+    '<input type="hidden" name="browser_session_id" value="' + escapeHtml(browser.sessionId) + '">',
+    '<button type="submit">继续授权 ' + clientLabel + "</button>",
+    "</form>",
+    '<a class="cancel" href="' + escapeHtml(cancel) + '">取消并返回应用</a>',
+    '<p class="note">身份登录与应用授权分离：只有本次确认才会为该应用签发授权码。</p>',
+  ].join("\n");
+  const maxAge = Math.max(
+    0,
+    Math.floor((Date.parse(browser.expiresAt) - Date.now()) / 1000),
+  );
+  const csrfCookieValue = readCookie(request, BROWSER_CSRF_COOKIE);
+  setCookies(reply, [
+    csrfCookie(request, csrf),
+    browserSessionCookie(request, browser.sessionToken, maxAge),
+    ...(csrfCookieValue
+      ? [browserCsrfCookie(request, csrfCookieValue, maxAge)]
+      : []),
+  ]);
+  return renderPage(reply, 200, "授权 " + oauthClientLabel(client), content);
+}
+
+function resolveBrowserIdentity(
+  request: FastifyRequest,
+  authService: AuthService,
+): ResolvedBrowserSession | null {
+  const token = readBrowserSessionToken(request);
+  if (!token) return null;
+  try {
+    return authService.resolveBrowserSession(token);
+  } catch (error) {
+    if (error instanceof AuthError) return null;
+    throw error;
+  }
+}
+
+function browserSsoCookies(
+  request: FastifyRequest,
+  browser: { sessionToken: string; csrfToken: string; expiresAt: string },
+): string[] {
+  const maxAge = Math.max(
+    0,
+    Math.floor((Date.parse(browser.expiresAt) - Date.now()) / 1000),
+  );
+  return [
+    browserSessionCookie(request, browser.sessionToken, maxAge),
+    browserCsrfCookie(request, browser.csrfToken, maxAge),
+  ];
+}
+
+function refreshBrowserIdentityCookies(
+  request: FastifyRequest,
+  browser: ResolvedBrowserSession,
+): string[] {
+  const maxAge = Math.max(
+    0,
+    Math.floor((Date.parse(browser.expiresAt) - Date.now()) / 1000),
+  );
+  const csrfToken = readCookie(request, BROWSER_CSRF_COOKIE);
+  return [
+    browserSessionCookie(request, browser.sessionToken, maxAge),
+    ...(csrfToken ? [browserCsrfCookie(request, csrfToken, maxAge)] : []),
+  ];
 }
 
 function renderResultPage(reply: FastifyReply, status: number, success: boolean, options: {
@@ -336,7 +445,11 @@ function parseTokenBody(request: FastifyRequest): Record<string, string> | null 
   return values;
 }
 
-export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthService): void {
+export function registerOAuthRoutes(
+  app: FastifyInstance,
+  oauthService: OAuthService,
+  authService: AuthService,
+): void {
   // A standards-based HTML form posts urlencoded data. Fastify parses it as a
   // bounded string; URLSearchParams and duplicate-key checks are authoritative.
   app.addContentTypeParser(
@@ -401,8 +514,13 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       return redirect(reply, callback);
     }
 
+    const browser = resolveBrowserIdentity(request, authService);
+    if (browser) {
+      return renderConsentForm(reply, request, client, parsed.data, browser);
+    }
     return renderLoginForm(reply, request, client, parsed.data);
   });
+
   app.post("/v1/oauth/authorize", async (request, reply) => {
     const form = parseForm(request);
     if (!form) {
@@ -433,6 +551,60 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
     if (!parsed.success) {
       return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request", "授权参数无效，请从原应用重新发起连接。");
     }
+
+    if (form.decision !== undefined && form.decision !== "authorize" && form.decision !== "deny") {
+      return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Invalid authorization decision", "授权确认无效，请从原应用重新发起连接。");
+    }
+
+    if (form.decision === "deny") {
+      const callback = buildCallbackUrl(parsed.data.redirect_uri, {
+        error: "access_denied",
+        state: parsed.data.state,
+      });
+      setCookies(reply, [csrfCookie(request, form.csrf_token, 0)]);
+      if (browserWantsHtml(request)) {
+        return renderResultPage(reply, 200, false, {
+          client,
+          callback,
+          errorCode: "access_denied",
+          message: "你已取消本次授权，应用不会获得登录凭据。",
+        });
+      }
+      return redirect(reply, callback);
+    }
+
+    if (form.decision === "authorize") {
+      const browser = resolveBrowserIdentity(request, authService);
+      if (!browser || form.browser_session_id !== browser.sessionId) {
+        return renderLoginForm(reply, request, client, parsed.data, 401,
+          "登录状态已失效，请重新登录", form.csrf_token);
+      }
+      try {
+        const grant = oauthService.authorizeWithAccount(
+          browser.account.id,
+          parsed.data,
+          client.manifestRevision,
+        );
+        const callback = buildCallbackUrl(grant.redirectUri, { code: grant.code, state: grant.state });
+        setCookies(reply, [
+          csrfCookie(request, form.csrf_token, 0),
+          ...refreshBrowserIdentityCookies(request, browser),
+        ]);
+        if (browserWantsHtml(request)) return renderResultPage(reply, 200, true, { client, callback });
+        return noStore(reply).code(303).header("location", callback).send();
+      } catch (error) {
+        if (error instanceof AuthError) {
+          return renderLoginForm(reply, request, client, parsed.data, error.statusCode,
+            "登录状态已失效，请重新登录", form.csrf_token);
+        }
+        if (error instanceof OAuthError) {
+          return sendAuthorizationError(request, reply, error.statusCode, error.code, error.message);
+        }
+        reply.log.error({ err: error }, "oauth browser consent failed");
+        return sendAuthorizationError(request, reply, 500, "OAUTH_INTERNAL_ERROR", "Authorization request failed");
+      }
+    }
+
     if (
       !form.username || form.username.length > 128 ||
       !form.password || form.password.length > 1024
@@ -441,7 +613,7 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
     }
 
     try {
-      const grant = await oauthService.authorizeWithPassword(
+      const { grant, account } = await oauthService.authorizeWithPasswordIdentity(
         form.username,
         form.password,
         request.ip,
@@ -450,7 +622,12 @@ export function registerOAuthRoutes(app: FastifyInstance, oauthService: OAuthSer
       );
       const callback = buildCallbackUrl(grant.redirectUri, { code: grant.code, state: grant.state });
       // Expire the form cookie so browser resubmission after success fails closed.
-      reply.header("set-cookie", csrfCookie(request, form.csrf_token, 0));
+      const cookies = [csrfCookie(request, form.csrf_token, 0)];
+      const browser = authService.createBrowserSession(account);
+      const previous = readBrowserSessionToken(request);
+      if (previous) authService.revokeBrowserSession(previous, "replaced");
+      cookies.push(...browserSsoCookies(request, browser));
+      setCookies(reply, cookies);
       if (browserWantsHtml(request)) return renderResultPage(reply, 200, true, { client, callback });
       return noStore(reply).code(303).header("location", callback).send();
     } catch (error) {
