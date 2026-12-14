@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   applicationManifestSchema,
   applicationOAuthTokenResponseSchema,
+  applicationOAuthLongTokenResponseSchema,
   applicationServiceCatalogSchema,
   applicationServiceCredentialSchema,
   MIRA_MOBILE_OAUTH_CLIENT_ID,
@@ -71,10 +72,15 @@ async function setup() {
   for (const id of [appA, appB]) {
     await instances.register(bob.account.id, { origin: origin(id), appId: id, appSecret: secret });
   }
-  const authorize = async (id = appA, username = "alice", html = false) => {
+  const authorize = async (id = appA, username = "alice", html = false, offline = false) => {
     const fields = new URLSearchParams({ response_type: "code", client_id: clientId(id),
       redirect_uri: callback(id), state, code_challenge: challenge, code_challenge_method: "S256" });
+    if (offline) fields.set("scope", "offline_access");
     const page = await context.app.inject({ method: "GET", url: "/v1/oauth/authorize?" + fields });
+    if (offline) {
+      expect(page.body).toContain("持续访问");
+      expect(page.body).toContain('name="scope" value="offline_access"');
+    }
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain("Fixture &lt;Mail&gt;");
     expect(page.body).toContain(origin(id));
@@ -142,6 +148,131 @@ async function setup() {
   });
   return { context, alice, bob, authorize, exchange, catalog, credential, appSession, count, status, instances, manifests };
 }
+
+describe("OPS-062 application refresh lifecycle", () => {
+  const exchangeLong = async (s: Awaited<ReturnType<typeof setup>>, app = appA, username = "alice") =>
+    applicationOAuthLongTokenResponseSchema.parse((await s.exchange(await s.authorize(app, username, false, true), app)).json());
+  const refresh = (context: ReturnType<typeof createTestOAuthContext>, token: string, app = appA) =>
+    context.app.inject({ method: "POST", url: "/v1/oauth/token", payload: {
+      grant_type: "refresh_token", client_id: clientId(app), refresh_token: token,
+    } });
+  const revoke = (context: ReturnType<typeof createTestOAuthContext>, token: string, app = appA) =>
+    context.app.inject({ method: "POST", url: "/v1/oauth/revoke", payload: {
+      client_id: clientId(app), token, token_type_hint: "refresh_token",
+    } });
+  const services = async (context: ReturnType<typeof createTestOAuthContext>, token: string) => {
+    const r = await context.app.inject({ method: "GET", url: "/v1/oauth/application-session/services", headers: bearer(token) });
+    expect(r.statusCode).toBe(200);
+    return applicationServiceCatalogSchema.parse(r.json()).services;
+  };
+
+  it("opts in explicitly, preserves strict legacy response, rotates after access expiry and restart, never restores a revoked service", async () => {
+    const s = await setup();
+    const legacy = applicationOAuthTokenResponseSchema.parse((await s.exchange(await s.authorize(appB), appB)).json());
+    expect(legacy).not.toHaveProperty("refresh_token");
+    const first = await exchangeLong(s);
+    expect(first.expires_in).toBeLessThanOrEqual(3600);
+    expect(Date.parse(first.refreshExpiresAt) - Date.now()).toBeGreaterThan(89 * 86400000);
+    expect(Date.parse(first.refreshAbsoluteExpiresAt) - Date.now()).toBeGreaterThan(364 * 86400000);
+    expect((await services(s.context, first.access_token)).map(x => x.appId)).toEqual([appA]);
+    expect((await services(s.context, legacy.access_token)).map(x => x.appId)).toEqual([appB]);
+    expect((await refresh(s.context, first.refresh_token, appB)).statusCode).toBe(400);
+    expect((await s.context.app.inject({ method: "POST", url: "/v1/application-services/" + appA + "/mail/revoke",
+      headers: bearer(s.alice.sessionToken), payload: { resource: resource(appA), expectedRevision: 1 } })).statusCode).toBe(200);
+    s.context.db.prepare("UPDATE application_oauth_sessions SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 1000).toISOString(), first.access_token.split(".")[1]!);
+    expect((await s.appSession(first.access_token)).statusCode).toBe(401);
+    await s.context.app.close(); s.context.db.close(); ctx = undefined;
+    const reopened = createTestOAuthContext(join(dir!, "auth.sqlite")); ctx = reopened;
+    let current = applicationOAuthLongTokenResponseSchema.parse((await refresh(reopened, first.refresh_token)).json());
+    expect(current.refresh_token).not.toBe(first.refresh_token);
+    expect(current.refreshAbsoluteExpiresAt).toBe(first.refreshAbsoluteExpiresAt);
+    expect(await services(reopened, current.access_token)).toEqual([]);
+    for (let i = 0; i < 65; i++) current = applicationOAuthLongTokenResponseSchema.parse((await refresh(reopened, current.refresh_token)).json());
+    expect(await services(reopened, current.access_token)).toEqual([]);
+    expect(reopened.db.prepare("SELECT COUNT(*) AS n FROM application_oauth_refresh_tokens WHERE consumed_at IS NULL").get()).toMatchObject({ n: 1 });
+    expect(reopened.db.prepare("SELECT COUNT(*) AS n FROM application_service_grants WHERE account_id = ? AND app_id = ? AND revoked_at IS NOT NULL").get(s.alice.account.id, appA)).toMatchObject({ n: 1 });
+    const raw = JSON.stringify(reopened.db.prepare("SELECT * FROM application_oauth_refresh_tokens").all());
+    expect(raw).not.toContain(first.refresh_token.split(".")[2]);
+    expect(raw).not.toContain(current.refresh_token.split(".")[2]);
+    expect((await refresh(reopened, first.refresh_token)).statusCode).toBe(400);
+    expect((await refresh(reopened, current.refresh_token)).statusCode).toBe(400);
+    expect((await reopened.app.inject({ method: "GET", url: "/v1/oauth/application-session", headers: bearer(current.access_token) })).statusCode).toBe(401);
+    expect((await reopened.app.inject({ method: "GET", url: "/v1/oauth/application-session", headers: bearer(legacy.access_token) })).statusCode).toBe(200);
+  });
+
+  it("rolls back partial rotation, then commits replay revocation across concurrent exchanges", async () => {
+    const s = await setup();
+    const first = await exchangeLong(s);
+    s.context.db.exec("CREATE TRIGGER fail_refresh BEFORE INSERT ON application_oauth_refresh_tokens BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END;");
+    expect((await refresh(s.context, first.refresh_token)).statusCode).toBe(500);
+    expect(s.context.db.prepare("SELECT consumed_at FROM application_oauth_refresh_tokens").get()).toMatchObject({ consumed_at: null });
+    expect(s.count("application_oauth_sessions")).toBe(1);
+    s.context.db.exec("DROP TRIGGER fail_refresh");
+    const results = await Promise.all([refresh(s.context, first.refresh_token), refresh(s.context, first.refresh_token)]);
+    expect(results.map(r => r.statusCode).sort()).toEqual([200, 400]);
+    const next = applicationOAuthLongTokenResponseSchema.parse(results.find(r => r.statusCode === 200)!.json());
+    expect((await refresh(s.context, next.refresh_token)).statusCode).toBe(400);
+    expect((await s.appSession(next.access_token)).statusCode).toBe(401);
+    expect((await s.appSession(first.access_token)).statusCode).toBe(401);
+  });
+
+  it("caps idle renewal at the absolute deadline and refuses expired families", async () => {
+    const s = await setup();
+    const first = await exchangeLong(s);
+    const cap = new Date(Date.now() + 120000).toISOString();
+    s.context.db.prepare("UPDATE application_oauth_refresh_families SET idle_expires_at = ?, absolute_expires_at = ?").run(cap, cap);
+    const next = applicationOAuthLongTokenResponseSchema.parse((await refresh(s.context, first.refresh_token)).json());
+    expect(next.refreshExpiresAt).toBe(cap);
+    expect(next.refreshAbsoluteExpiresAt).toBe(cap);
+    expect(next.expires_in).toBeLessThanOrEqual(120);
+    const past = new Date(Date.now() - 1000).toISOString();
+    s.context.db.prepare("UPDATE application_oauth_refresh_families SET idle_expires_at = ?").run(past);
+    expect((await refresh(s.context, next.refresh_token)).statusCode).toBe(400);
+    expect((await s.appSession(next.access_token)).statusCode).toBe(401);
+  });
+
+  it("revokes only the bound family through token revoke or app logout, preserving service grants", async () => {
+    const s = await setup();
+    const first = await exchangeLong(s);
+    const second = await exchangeLong(s);
+    const foreign = await exchangeLong(s, appB);
+    expect((await revoke(s.context, first.refresh_token, appB)).statusCode).toBe(200);
+    const next = applicationOAuthLongTokenResponseSchema.parse((await refresh(s.context, first.refresh_token)).json());
+    expect((await revoke(s.context, next.refresh_token)).statusCode).toBe(200);
+    expect((await revoke(s.context, next.refresh_token)).statusCode).toBe(200);
+    expect((await refresh(s.context, next.refresh_token)).statusCode).toBe(400);
+    expect((await s.appSession(next.access_token)).statusCode).toBe(401);
+    expect((await s.appSession(second.access_token)).statusCode).toBe(200);
+    expect((await s.context.app.inject({ method: "POST", url: "/v1/oauth/application-session/logout", headers: bearer(second.access_token) })).statusCode).toBe(204);
+    expect((await refresh(s.context, second.refresh_token)).statusCode).toBe(400);
+    expect((await s.appSession(foreign.access_token)).statusCode).toBe(200);
+    expect((await s.catalog()).map(x => x.appId).sort()).toEqual([appA, appB].sort());
+  });
+
+  it("permanently invalidates families on account/app revocation, re-enable, password reset and manifest revision", async () => {
+    const s = await setup();
+    const first = await exchangeLong(s);
+    expect((await s.context.app.inject({ method: "POST", url: "/v1/account/application-authorizations/" + appA + "/revoke", headers: bearer(s.alice.sessionToken) })).statusCode).toBe(204);
+    const second = await exchangeLong(s);
+    expect((await refresh(s.context, first.refresh_token)).statusCode).toBe(400);
+    expect((await s.status(true)).statusCode).toBe(204);
+    expect((await s.status(false)).statusCode).toBe(204);
+    expect((await refresh(s.context, second.refresh_token)).statusCode).toBe(400);
+    const third = await exchangeLong(s);
+    s.manifests.set(origin(appA), declaration(appA, 2));
+    await s.instances.register(s.bob.account.id, { origin: origin(appA), appId: appA, appSecret: secret });
+    expect((await refresh(s.context, third.refresh_token)).statusCode).toBe(400);
+    const fourth = await exchangeLong(s);
+    s.context.service.setDisabled("alice", true);
+    s.context.service.setDisabled("alice", false);
+    expect((await refresh(s.context, fourth.refresh_token)).statusCode).toBe(400);
+    const fifth = await exchangeLong(s);
+    await s.context.service.resetPassword("alice", "replacement fixture password");
+    expect((await refresh(s.context, fifth.refresh_token)).statusCode).toBe(400);
+    expect((await s.appSession(fifth.access_token)).statusCode).toBe(401);
+  });
+});
 
 describe("V1 registered application OAuth and instance service grants", () => {
   it("uses one MID browser login for two distinct registered application consents", async () => {

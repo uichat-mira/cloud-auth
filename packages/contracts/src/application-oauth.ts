@@ -27,6 +27,30 @@ export const applicationOAuthTokenResponseSchema = applicationOAuthIdentitySchem
   expires_in: z.number().int().positive().max(3600),
 }).strict();
 
+export const applicationOAuthRefreshTokenSchema = z.string().regex(/^mar_v1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+export const applicationOAuthRefreshRequestSchema = z.object({
+  grant_type: z.literal("refresh_token"),
+  client_id: oauthClientIdSchema,
+  refresh_token: applicationOAuthRefreshTokenSchema,
+}).strict();
+
+export const applicationOAuthLongTokenResponseSchema = applicationOAuthTokenResponseSchema.extend({
+  scope: z.literal("offline_access"),
+  refresh_token: applicationOAuthRefreshTokenSchema,
+  refreshExpiresAt: z.iso.datetime(),
+  refreshAbsoluteExpiresAt: z.iso.datetime(),
+}).strict();
+
+export const applicationOAuthRevokeRequestSchema = z.object({
+  client_id: oauthClientIdSchema,
+  token: z.string().min(1).max(512),
+  token_type_hint: z.enum(["refresh_token", "access_token"]).optional(),
+}).strict();
+
+export type ApplicationOAuthRefreshRequest = z.infer<typeof applicationOAuthRefreshRequestSchema>;
+export type ApplicationOAuthLongTokenResponse = z.infer<typeof applicationOAuthLongTokenResponseSchema>;
+export type ApplicationOAuthRevokeRequest = z.infer<typeof applicationOAuthRevokeRequestSchema>;
+
 export type ApplicationOAuthTokenRequest = z.infer<typeof applicationOAuthTokenRequestSchema>;
 export type ApplicationOAuthIdentity = z.infer<typeof applicationOAuthIdentitySchema>;
 export type ApplicationOAuthTokenResponse = z.infer<typeof applicationOAuthTokenResponseSchema>;

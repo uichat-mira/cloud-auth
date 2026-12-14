@@ -127,10 +127,14 @@ export const oauthAuthorizationRequestSchema = z
     state: oauthStateSchema,
     code_challenge: oauthPkceCodeChallengeSchema,
     code_challenge_method: oauthCodeChallengeMethodSchema,
+    scope: z.literal("offline_access").optional(),
   })
   .strict()
   .superRefine((value, context) => {
     const builtin = findFirstPartyOAuthClient(value.client_id);
+    if (builtin && value.scope !== undefined) {
+      context.addIssue({ code: "custom", path: ["scope"], message: "Native clients do not use application refresh grants" });
+    }
     let valid = builtin?.redirectUris.includes(value.redirect_uri) ?? false;
     if (!builtin) {
       try {

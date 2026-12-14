@@ -8,6 +8,8 @@ import {
   oauthStateSchema,
   oauthTokenRequestSchema,
   applicationOAuthTokenRequestSchema,
+  applicationOAuthRefreshRequestSchema,
+  applicationOAuthRevokeRequestSchema,
   type OAuthAuthorizationRequest,
   type OAuthAuthorizationCallbackError,
   type OAuthApiErrorCode,
@@ -35,6 +37,7 @@ const AUTHORIZATION_QUERY_KEYS = [
   "state",
   "code_challenge",
   "code_challenge_method",
+  "scope",
 ] as const;
 
 type QueryKey = (typeof AUTHORIZATION_QUERY_KEYS)[number];
@@ -131,7 +134,9 @@ const TOKEN_FORM_FIELDS = new Set<string>([
   "code_verifier",
   "installation_id",
   "platform",
+  "refresh_token",
 ]);
+const REVOCATION_FORM_FIELDS = new Set(["client_id", "token", "token_type_hint"]);
 
 /** Consent copy is keyed by exact client ID so a new client cannot inherit another name. */
 const OAUTH_CLIENT_LABELS: Record<string, string> = {
@@ -243,9 +248,10 @@ function renderLoginForm(
   error?: string,
   csrf = randomBytes(32).toString("base64url"),
 ): FastifyReply {
-  const hidden = AUTHORIZATION_QUERY_KEYS.map((key) =>
-    '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
-  ).join("\n");
+  const hidden = AUTHORIZATION_QUERY_KEYS.flatMap((key) => {
+    const value = parameters[key];
+    return value === undefined ? [] : ['<input type="hidden" name="' + key + '" value="' + escapeHtml(value) + '">'];
+  }).join("\n");
   const clientLabel = escapeHtml(oauthClientLabel(client));
   const cancel = buildCallbackUrl(parameters.redirect_uri, {
     error: "access_denied",
@@ -254,6 +260,7 @@ function renderLoginForm(
   const context = [
     client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
     client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
+    parameters.scope === "offline_access" ? "<p>此应用请求持续访问：即使关闭浏览器也可自动续期，直至授权失效或被撤销。</p>" : "",
   ].filter(Boolean).join("");
   const content = [
     connectionMarks(client),
@@ -286,9 +293,10 @@ function renderConsentForm(
   browser: ResolvedBrowserSession,
   csrf = randomBytes(32).toString("base64url"),
 ): FastifyReply {
-  const hidden = AUTHORIZATION_QUERY_KEYS.map((key) =>
-    '<input type="hidden" name="' + key + '" value="' + escapeHtml(parameters[key]) + '">'
-  ).join("\n");
+  const hidden = AUTHORIZATION_QUERY_KEYS.flatMap((key) => {
+    const value = parameters[key];
+    return value === undefined ? [] : ['<input type="hidden" name="' + key + '" value="' + escapeHtml(value) + '">'];
+  }).join("\n");
   const clientLabel = escapeHtml(oauthClientLabel(client));
   const cancel = buildCallbackUrl(parameters.redirect_uri, {
     error: "access_denied",
@@ -297,6 +305,7 @@ function renderConsentForm(
   const context = [
     client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
     client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
+    parameters.scope === "offline_access" ? "<p>此应用请求持续访问：即使关闭浏览器也可自动续期，直至授权失效或被撤销。</p>" : "",
   ].filter(Boolean).join("");
   const content = [
     connectionMarks(client),
@@ -427,8 +436,8 @@ function parseForm(
  * the same bounded field set as a flat JSON object; every value must still be
  * a string and every unknown field is rejected.
  */
-function parseTokenBody(request: FastifyRequest): Record<string, string> | null {
-  if (typeof request.body === "string") return parseForm(request, TOKEN_FORM_FIELDS);
+function parseTokenBody(request: FastifyRequest, allowedFields: ReadonlySet<string> = TOKEN_FORM_FIELDS): Record<string, string> | null {
+  if (typeof request.body === "string") return parseForm(request, allowedFields);
   if (
     !request.body ||
     typeof request.body !== "object" ||
@@ -439,7 +448,7 @@ function parseTokenBody(request: FastifyRequest): Record<string, string> | null 
 
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(request.body as Record<string, unknown>)) {
-    if (!TOKEN_FORM_FIELDS.has(key) || typeof value !== "string") return null;
+    if (!allowedFields.has(key) || typeof value !== "string") return null;
     values[key] = value;
   }
   return values;
@@ -547,6 +556,7 @@ export function registerOAuthRoutes(
       state: form.state,
       code_challenge: form.code_challenge,
       code_challenge_method: form.code_challenge_method,
+      ...(form.scope === undefined ? {} : { scope: form.scope }),
     });
     if (!parsed.success) {
       return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request", "授权参数无效，请从原应用重新发起连接。");
@@ -646,6 +656,18 @@ export function registerOAuthRoutes(
     }
   });
 
+  app.post("/v1/oauth/revoke", async (request, reply) => {
+    const parsed = applicationOAuthRevokeRequestSchema.safeParse(parseTokenBody(request, REVOCATION_FORM_FIELDS));
+    if (!parsed.success) return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Invalid token revocation request");
+    try {
+      oauthService.revokeApplicationToken(parsed.data);
+      return noStore(reply).code(200).send();
+    } catch (error) {
+      reply.log.error({ err: error }, "application token revocation failed");
+      return sendApiError(reply, 500, "OAUTH_INTERNAL_ERROR", "Token revocation failed");
+    }
+  });
+
   app.post("/v1/oauth/token", async (request, reply) => {
     const form = parseTokenBody(request);
     if (!form) {
@@ -655,6 +677,18 @@ export function registerOAuthRoutes(
         "OAUTH_INVALID_REQUEST",
         "Malformed token request",
       );
+    }
+
+    if (form.grant_type === "refresh_token") {
+      const refresh = applicationOAuthRefreshRequestSchema.safeParse(form);
+      if (!refresh.success) return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Invalid refresh request");
+      try {
+        return noStore(reply).code(200).send(oauthService.refreshApplicationToken(refresh.data));
+      } catch (error) {
+        if (error instanceof OAuthError) return sendApiError(reply, error.statusCode, error.code, error.message);
+        reply.log.error({ err: error }, "application token refresh failed");
+        return sendApiError(reply, 500, "OAUTH_INTERNAL_ERROR", "Token refresh failed");
+      }
     }
 
     if (form.grant_type !== OAUTH_AUTHORIZATION_CODE_GRANT_TYPE) {
@@ -669,7 +703,7 @@ export function registerOAuthRoutes(
             reply,
             400,
             "OAUTH_UNSUPPORTED_GRANT_TYPE",
-            "Only the authorization_code grant is supported",
+            "Unsupported OAuth grant type",
           );
     }
 

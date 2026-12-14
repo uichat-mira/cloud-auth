@@ -3,6 +3,8 @@ import {
   MIRA_MOBILE_OAUTH_CLIENT_ID,
   type IssuedCloudSession,
   type ApplicationOAuthTokenRequest,
+  type ApplicationOAuthRefreshRequest,
+  type ApplicationOAuthRevokeRequest,
   type OAuthAuthorizationRequest,
   type OAuthTokenRequest,
 } from "@uichat-mira/cloud-auth-contracts";
@@ -179,6 +181,14 @@ export class OAuthService {
 
   exchangeApplicationCode(request: ApplicationOAuthTokenRequest) {
     return this.repository.applicationOAuth.exchange(request, this.now(), this.options.sessionTtlSeconds);
+  }
+
+  refreshApplicationToken(request: ApplicationOAuthRefreshRequest) {
+    return this.repository.applicationOAuth.refresh(request, this.now(), this.options.sessionTtlSeconds);
+  }
+
+  revokeApplicationToken(request: ApplicationOAuthRevokeRequest) {
+    this.repository.applicationOAuth.revokeToken(request, this.now());
   }
 
   private issueForAccount(accountId: string, request: OAuthAuthorizationRequest): IssuedAuthorizationGrant {
