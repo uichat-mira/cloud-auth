@@ -32,6 +32,23 @@ export function AuthProvider({ children, store }: { children: ReactNode; store?:
     void restore();
   }, [restore]);
 
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    const maintain = () => {
+      if (!document.hidden) void activeStore.getState().maintainBrowserSession();
+    };
+    window.addEventListener("pointerdown", maintain, { passive: true });
+    window.addEventListener("keydown", maintain);
+    window.addEventListener("focus", maintain);
+    document.addEventListener("visibilitychange", maintain);
+    return () => {
+      window.removeEventListener("pointerdown", maintain);
+      window.removeEventListener("keydown", maintain);
+      window.removeEventListener("focus", maintain);
+      document.removeEventListener("visibilitychange", maintain);
+    };
+  }, [activeStore, status]);
+
   // The backend remains authoritative for every request; this local deadline
   // prevents an already-expired session from leaving privileged UI interactive.
   useEffect(() => {

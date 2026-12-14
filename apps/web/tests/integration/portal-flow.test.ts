@@ -272,7 +272,7 @@ async function startAuthServer(): Promise<AuthServer> {
   let currentPassword = password;
 
   const server = createHttpServer(async (request, response) => {
-    if (request.method === "POST" && request.url === "/v1/auth/login") {
+    if (request.method === "POST" && request.url === "/v1/auth/browser/login") {
       const body = await readJson(request);
       if (body.username !== "pilot" || body.password !== currentPassword) {
         sendAuthError(response, 401, "AUTH_INVALID_CREDENTIALS");

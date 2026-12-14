@@ -21,9 +21,14 @@ function createClient(overrides: Partial<CloudAuthClient> = {}): CloudAuthClient
   return {
     login: async () => issuedSession("token-1"),
     getSession: async () => cloudSession(),
+    hasBrowserSession: () => false,
+    restoreBrowserSession: async () => {
+      throw new CloudAuthError(createAuthFailure("reauth_required"));
+    },
     renewSession: async () => issuedSession("token-2"),
     changePassword: async () => undefined,
     logout: async () => undefined,
+    logoutBrowserSession: async () => undefined,
     ...overrides,
   };
 }
@@ -79,6 +84,81 @@ describe("auth store", () => {
     });
     expect(storage.load()).toEqual({ sessionToken: "token-1", expiresAt });
     expect(JSON.stringify(store.getState())).not.toContain("token-1");
+  });
+
+  it("restores a new Cloud Session from the persistent browser identity when storage is empty", async () => {
+    const storage = createMemoryStorage();
+    const store = createAuthStore({
+      client: createClient({
+        hasBrowserSession: () => true,
+        restoreBrowserSession: async () => issuedSession("browser-token"),
+      }),
+      storage,
+    });
+
+    await store.getState().restore();
+
+    expect(store.getState()).toMatchObject({
+      status: "authenticated",
+      account,
+      expiresAt,
+      failure: null,
+      pending: null,
+    });
+    expect(storage.load()).toEqual({ sessionToken: "browser-token", expiresAt });
+    expect(JSON.stringify(store.getState())).not.toContain("browser-token");
+  });
+
+  it("stays signed out when there is no browser identity", async () => {
+    const storage = createMemoryStorage();
+    const store = createAuthStore({ client: createClient(), storage });
+
+    await store.getState().restore();
+
+    expect(store.getState()).toMatchObject({
+      status: "unauthenticated",
+      account: null,
+      failure: null,
+      pending: null,
+    });
+    expect(storage.load()).toBeNull();
+  });
+
+  it("surfaces browser identity restore outages without pretending to be signed out", async () => {
+    const storage = createMemoryStorage();
+    const store = createAuthStore({
+      client: createClient({
+        hasBrowserSession: () => true,
+        restoreBrowserSession: async () => {
+          throw new CloudAuthError(createAuthFailure("service_unavailable"));
+        },
+      }),
+      storage,
+    });
+
+    await store.getState().restore();
+
+    expectUnavailableState(store);
+    expect(storage.load()).toBeNull();
+  });
+
+  it("revokes the browser identity on logout even without a local bearer", async () => {
+    let browserLogouts = 0;
+    const storage = createMemoryStorage();
+    const store = createAuthStore({
+      client: createClient({
+        logoutBrowserSession: async () => {
+          browserLogouts += 1;
+        },
+      }),
+      storage,
+    });
+
+    await store.getState().logout();
+
+    expect(browserLogouts).toBe(1);
+    expectLoggedOutState(store);
+    expect(storage.load()).toBeNull();
   });
 
   it("keeps a stable failure state for invalid credentials", async () => {
@@ -187,6 +267,56 @@ describe("auth store", () => {
 
     expect(store.getState().getSessionToken()).toBe("live-token");
     expect(storage.load()).toEqual({ sessionToken: "live-token", expiresAt });
+  });
+
+  it("uses browser identity for explicit renewal instead of the native bearer endpoint", async () => {
+    const storage = createMemoryStorage();
+    const restore = vi.fn(async () => issuedSession("browser-renewed"));
+    const nativeRenew = vi.fn(async () => issuedSession("native-renewed"));
+    const store = createAuthStore({
+      storage,
+      client: createClient({
+        hasBrowserSession: () => true,
+        restoreBrowserSession: restore,
+        renewSession: nativeRenew,
+      }),
+    });
+    await store.getState().login("pilot", "password");
+    await store.getState().renew();
+    expect(restore).toHaveBeenCalledWith("token-1");
+    expect(nativeRenew).not.toHaveBeenCalled();
+    expect(storage.load()?.sessionToken).toBe("browser-renewed");
+  });
+
+  it("maintains browser identity on real activity, throttles writes, and does not renew an idle tab", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const expiry = new Date(now + 86_400_000).toISOString();
+      const storage = createMemoryStorage();
+      const restore = vi.fn(async () => ({ ...issuedSession("token-1"), expiresAt: expiry }));
+      const store = createAuthStore({
+        storage,
+        client: createClient({
+          login: async () => ({ ...issuedSession("token-1"), expiresAt: expiry }),
+          hasBrowserSession: () => true,
+          restoreBrowserSession: restore,
+        }),
+      });
+      await store.getState().login("pilot", "password");
+      vi.setSystemTime(now + 10 * 60_000);
+      expect(restore).not.toHaveBeenCalled();
+      await store.getState().maintainBrowserSession();
+      await store.getState().maintainBrowserSession();
+      expect(restore).toHaveBeenCalledTimes(1);
+      expect(restore).toHaveBeenCalledWith("token-1");
+      expect(store.getState().notice).toBeNull();
+      vi.setSystemTime(now + 16 * 60_000);
+      await store.getState().maintainBrowserSession();
+      expect(restore).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rotates the stored token after renewal", async () => {

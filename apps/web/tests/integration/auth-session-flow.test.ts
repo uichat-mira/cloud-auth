@@ -40,7 +40,7 @@ async function startAuthServer() {
       return;
     }
 
-    if (request.method === "POST" && request.url === "/v1/auth/login") {
+    if (request.method === "POST" && request.url === "/v1/auth/browser/login") {
       if (loginRateLimited) {
         sendAuthError(response, 429, "AUTH_RATE_LIMITED", "Too many login attempts", {
           "retry-after": "30",
@@ -232,7 +232,7 @@ describe("web Cloud Session flow with a mocked HTTP boundary", () => {
     expectLoggedOutState(store);
     expect(storage.load()).toBeNull();
     expect(server.requests).toEqual([
-      "POST /v1/auth/login",
+      "POST /v1/auth/browser/login",
       "GET /v1/auth/session",
       "POST /v1/auth/session/renew",
       "POST /v1/auth/logout",

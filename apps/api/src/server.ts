@@ -33,7 +33,9 @@ const authService = new AuthService(
     perUsernamePerMinute: config.loginPerUsernamePerMinute,
     perIpPerMinute: config.loginPerIpPerMinute,
   }),
-  { sessionTtlSeconds: config.sessionTtlSeconds },
+  { sessionTtlSeconds: config.sessionTtlSeconds,
+    browserSessionIdleTtlSeconds: config.browserSessionIdleTtlSeconds,
+    browserSessionMaxTtlSeconds: config.browserSessionMaxTtlSeconds },
 );
 const deviceService = new DeviceService(new DeviceRepository(db), authService);
 const hostService = new HostService(new HostRepository(db), authService, {

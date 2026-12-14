@@ -20,6 +20,7 @@ export interface AuthStoreState {
   login(username: string, password: string): Promise<void>;
   restore(): Promise<void>;
   renew(): Promise<void>;
+  maintainBrowserSession(): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
   logout(): Promise<void>;
   clearFailure(): void;
@@ -41,6 +42,11 @@ export interface AuthStoreDependencies {
 export type AuthStore = StoreApi<AuthStoreState>;
 
 export function createAuthStore({ client, storage }: AuthStoreDependencies): AuthStore {
+  let restoreGeneration = 0;
+  // Real user activity, not a background heartbeat, extends browser identity.
+  let lastBrowserAttempt = Date.now();
+  const browserActivityInterval = 5 * 60_000;
+
   return createStore<AuthStoreState>((set, get) => ({
     status: "idle",
     account: null,
@@ -51,10 +57,12 @@ export function createAuthStore({ client, storage }: AuthStoreDependencies): Aut
 
     async login(username, password) {
       if (get().pending !== null) return;
+      restoreGeneration += 1;
       set({ pending: "login", failure: null, notice: null });
 
       try {
         const issued = await client.login({ username, password });
+        lastBrowserAttempt = Date.now();
         applySession(set, storage, issued.sessionToken, issued, "login_succeeded");
       } catch (error) {
         const failure = toAuthFailure(error);
@@ -70,8 +78,49 @@ export function createAuthStore({ client, storage }: AuthStoreDependencies): Aut
       if (get().pending !== null) return;
 
       const persisted = storage.load();
+      if (persisted && client.hasBrowserSession()) {
+        set({ status: "restoring", pending: "restore", failure: null, notice: null });
+        await runSessionOperation(set, storage, persisted.sessionToken, async () => {
+          const issued = await client.restoreBrowserSession(persisted.sessionToken);
+          lastBrowserAttempt = Date.now();
+          return { sessionToken: issued.sessionToken, session: issued };
+        });
+        return;
+      }
       if (!persisted) {
-        setUnauthenticated(set);
+        if (!client.hasBrowserSession()) {
+          setUnauthenticated(set);
+          return;
+        }
+        // Do not hold the login form in a blocking "restoring" state while the
+        // optional cookie restore resolves; a concurrent manual login wins.
+        const generation = ++restoreGeneration;
+        try {
+          const issued = await client.restoreBrowserSession();
+          if (
+            generation !== restoreGeneration ||
+            storage.load() !== null ||
+            get().pending !== null
+          ) {
+            return;
+          }
+          lastBrowserAttempt = Date.now();
+          applySession(set, storage, issued.sessionToken, issued);
+        } catch (error) {
+          if (
+            generation !== restoreGeneration ||
+            storage.load() !== null ||
+            get().pending !== null
+          ) {
+            return;
+          }
+          const failure = toAuthFailure(error);
+          if (failure.kind === "reauth_required") {
+            setUnauthenticated(set);
+          } else {
+            set({ status: "unavailable", failure, notice: null, pending: null });
+          }
+        }
         return;
       }
 
@@ -100,13 +149,44 @@ export function createAuthStore({ client, storage }: AuthStoreDependencies): Aut
       set({ pending: "renew", failure: null, notice: null });
 
       const applied = await runSessionOperation(set, storage, persisted.sessionToken, async () => {
-        const issued = await client.renewSession(persisted.sessionToken);
+        const issued = client.hasBrowserSession()
+          ? await client.restoreBrowserSession(persisted.sessionToken)
+          : await client.renewSession(persisted.sessionToken);
+        lastBrowserAttempt = Date.now();
         return { sessionToken: issued.sessionToken, session: issued };
       });
 
       // A stale request must not claim success for a newer login.
       if (applied && get().status === "authenticated" && get().failure === null) {
         set({ notice: "session_renewed" });
+      }
+    },
+
+    async maintainBrowserSession() {
+      const state = get();
+      if (state.status !== "authenticated" || state.pending !== null || !client.hasBrowserSession())
+        return;
+      const persisted = storage.load();
+      if (!persisted) return;
+      const now = Date.now();
+      const nearExpiry = Date.parse(persisted.expiresAt) - now <= browserActivityInterval;
+      const interval = nearExpiry || state.failure ? 30_000 : browserActivityInterval;
+      if (now - lastBrowserAttempt < interval) return;
+      lastBrowserAttempt = now;
+      set({ pending: "renew", failure: null });
+      try {
+        const issued = await client.restoreBrowserSession(persisted.sessionToken);
+        if (storage.load()?.sessionToken !== persisted.sessionToken) return;
+        applySession(set, storage, issued.sessionToken, issued);
+      } catch (error) {
+        if (storage.load()?.sessionToken !== persisted.sessionToken) return;
+        const failure = toAuthFailure(error);
+        if (failure.kind === "reauth_required" || Date.parse(persisted.expiresAt) <= Date.now()) {
+          applySessionFailure(set, storage, error);
+        } else {
+          // A transient network failure must not discard an otherwise valid session.
+          set({ failure, pending: null });
+        }
       }
     },
 
@@ -153,15 +233,26 @@ export function createAuthStore({ client, storage }: AuthStoreDependencies): Aut
     async logout() {
       if (get().pending === "logout") return;
 
+      restoreGeneration += 1;
       const persisted = storage.load();
       set({ pending: "logout", failure: null, notice: null });
 
       if (!persisted) {
+        try {
+          await client.logoutBrowserSession();
+        } catch (error) {
+          const failure = toAuthFailure(error);
+          if (failure.kind !== "reauth_required") {
+            set({ failure, pending: null });
+            return;
+          }
+        }
         clearLocalSession(set, storage);
         return;
       }
 
       try {
+        await client.logoutBrowserSession();
         await client.logout(persisted.sessionToken);
       } catch (error) {
         const failure = toAuthFailure(error);

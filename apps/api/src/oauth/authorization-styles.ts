@@ -26,6 +26,8 @@ button,.action{display:flex;align-items:center;justify-content:center;width:100%
 button:hover,.action:hover{background:var(--mc-accent-hover)}
 .error{margin:0 0 var(--mc-space-4);padding:var(--mc-space-3);border-radius:var(--mc-r-md);background:var(--mc-danger-bg);color:var(--mc-danger-fg);font-size:var(--mc-text-sm);line-height:var(--mc-leading-sm)}
 .note{margin:var(--mc-space-5) 0 0;color:var(--mc-text-secondary);font-size:var(--mc-text-sm);line-height:var(--mc-leading-sm);text-align:center;overflow-wrap:anywhere}
+.cancel{display:block;margin:var(--mc-space-4) 0 0;text-align:center;color:var(--mc-text-secondary);font-size:var(--mc-text-sm);text-decoration:none}
+.cancel:hover{color:var(--mc-text);text-decoration:underline}
 .result-mark{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;margin:0 auto var(--mc-space-5)}
 .result-mark svg{width:32px;height:32px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .result-mark.success{background:var(--mc-success-bg);color:var(--mc-success-fg)}

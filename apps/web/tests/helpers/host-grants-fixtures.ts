@@ -7,6 +7,7 @@ import type {
   RemoteDeviceScope,
 } from "@uichat-mira/cloud-auth-contracts";
 import type { CloudAuthClient } from "@/lib/auth/client";
+import { CloudAuthError, createAuthFailure } from "@/lib/auth/errors";
 import type { HostGrantsClient } from "@/lib/grants/client";
 import { account, expiresAt, issuedSession } from "./auth-fixtures";
 
@@ -169,9 +170,14 @@ export function createFakeAuthClient(overrides: Partial<CloudAuthClient> = {}): 
   return {
     login: async () => issuedSession("token-1"),
     getSession: async () => ({ account, expiresAt }),
+    hasBrowserSession: () => false,
+    restoreBrowserSession: async () => {
+      throw new CloudAuthError(createAuthFailure("reauth_required"));
+    },
     renewSession: async () => issuedSession("token-2"),
     changePassword: async () => undefined,
     logout: async () => undefined,
+    logoutBrowserSession: async () => undefined,
     ...overrides,
   };
 }
