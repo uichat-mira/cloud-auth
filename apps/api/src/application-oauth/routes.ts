@@ -5,6 +5,7 @@ import { AuthError, type AuthService } from "../auth/auth-service.js";
 import { readBearerToken } from "../http/bearer.js";
 import { OAuthError } from "../oauth/errors.js";
 import { ApplicationOAuthRepository } from "./repository.js";
+import { ApplicationServiceRepository } from "../application-services/repository.js";
 
 function fail(reply: FastifyReply, error: unknown) {
   if (error instanceof OAuthError || error instanceof AuthError)
@@ -17,6 +18,13 @@ export function registerApplicationOAuthRoutes(app: FastifyInstance, db: Databas
   app.get("/v1/oauth/application-session", async (request, reply) => {
     try {
       return reply.header("cache-control", "no-store").send(repository.identity(readBearerToken(request), new Date()));
+    } catch (error) { return fail(reply, error); }
+  });
+  app.get("/v1/oauth/application-session/services", async (request, reply) => {
+    try {
+      const identity = repository.identity(readBearerToken(request), new Date());
+      const services = new ApplicationServiceRepository(db).list(identity.subject).filter(entry => entry.appId === identity.appId);
+      return reply.header("cache-control", "no-store").send({ services });
     } catch (error) { return fail(reply, error); }
   });
   app.post("/v1/oauth/application-session/logout", async (request, reply) => {
