@@ -22,9 +22,12 @@ import {
 export interface CloudAuthClient {
   login(request: LoginRequest): Promise<IssuedCloudSession>;
   getSession(sessionToken: string): Promise<CloudSession>;
+  hasBrowserSession(): boolean;
+  restoreBrowserSession(sessionToken?: string): Promise<IssuedCloudSession>;
   renewSession(sessionToken: string): Promise<IssuedCloudSession>;
   changePassword(sessionToken: string, request: ChangePasswordRequest): Promise<void>;
   logout(sessionToken: string): Promise<void>;
+  logoutBrowserSession(): Promise<void>;
 }
 
 export interface CreateCloudAuthClientOptions {
@@ -46,7 +49,7 @@ export function createCloudAuthClient(options: CreateCloudAuthClientOptions = {}
 
   function login(request: LoginRequest): Promise<IssuedCloudSession> {
     return transport.json(
-      "/v1/auth/login",
+      "/v1/auth/browser/login",
       {
         method: "POST",
         headers: {
@@ -65,6 +68,32 @@ export function createCloudAuthClient(options: CreateCloudAuthClientOptions = {}
       authenticatedRequest("GET", sessionToken),
       cloudSessionSchema,
     );
+  }
+
+  function hasBrowserSession(): boolean {
+    return readBrowserCsrfCookie() !== null;
+  }
+
+  /**
+   * The browser SSO identity is an HttpOnly cookie. Restore asks the service to
+   * renew that identity and mint the Portal's normal Cloud Session bearer.
+   */
+  function restoreBrowserSession(sessionToken?: string): Promise<IssuedCloudSession> {
+    const csrfToken = readBrowserCsrfCookie();
+    if (!csrfToken) {
+      return Promise.reject(new CloudAuthError(createAuthFailure("reauth_required")));
+    }
+    return transport.json(
+      "/v1/auth/browser/session",
+      browserRequest(csrfToken, sessionToken),
+      issuedCloudSessionSchema,
+    );
+  }
+
+  function logoutBrowserSession(): Promise<void> {
+    const csrfToken = readBrowserCsrfCookie();
+    if (!csrfToken) return Promise.resolve();
+    return transport.empty("/v1/auth/browser/logout", browserRequest(csrfToken), 204);
   }
 
   function renewSession(sessionToken: string): Promise<IssuedCloudSession> {
@@ -94,7 +123,41 @@ export function createCloudAuthClient(options: CreateCloudAuthClientOptions = {}
     );
   }
 
-  return { login, getSession, renewSession, changePassword, logout };
+  return {
+    login,
+    getSession,
+    hasBrowserSession,
+    restoreBrowserSession,
+    renewSession,
+    changePassword,
+    logout,
+    logoutBrowserSession,
+  };
+}
+
+function browserRequest(csrfToken: string, sessionToken?: string): RequestInit {
+  return {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      accept: "application/json",
+      "x-mira-csrf": csrfToken,
+      ...(sessionToken ? bearerHeaders(sessionToken) : {}),
+    },
+  };
+}
+
+function readBrowserCsrfCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = "mira_browser_csrf=";
+  const values = document.cookie
+    .split(";")
+    .map((cookie) => cookie.trim())
+    .filter((cookie) => cookie.startsWith(prefix))
+    .map((cookie) => cookie.slice(prefix.length));
+  if (values.length !== 1) return null;
+  const token = values[0];
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
 /**

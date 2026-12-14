@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
     process.env.MIRA_AUTH_DEV_API_ORIGIN ??
     rootEnv.MIRA_AUTH_DEV_API_ORIGIN ??
     "http://127.0.0.1:8788";
-  const apiProxy = { target: apiOrigin, changeOrigin: true };
+  const apiProxy = { target: apiOrigin, changeOrigin: false };
   // Dev-server port. Override per machine via MIRA_AUTH_WEB_PORT in the root `.env`.
   const webPort = Number(rootEnv.MIRA_AUTH_WEB_PORT || 5173);
 

@@ -61,7 +61,7 @@ describe("Cloud Auth client contract", () => {
 
     expect(result).toEqual(issued);
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe("https://auth.example/v1/auth/login");
+    expect(requests[0]?.url).toBe("https://auth.example/v1/auth/browser/login");
     expect(requests[0]?.init?.method).toBe("POST");
     expect(requests[0]?.init?.headers).toMatchObject({
       accept: "application/json",

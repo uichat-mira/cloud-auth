@@ -6,7 +6,7 @@ import {
   type OAuthAuthorizationRequest,
   type OAuthTokenRequest,
 } from "@uichat-mira/cloud-auth-contracts";
-import type { AuthService } from "../auth/auth-service.js";
+import type { AuthService, VerifiedBrowserAccount } from "../auth/auth-service.js";
 import { issueSessionToken } from "../security/session-token.js";
 import { issueAuthorizationCode, parseAuthorizationCode } from "./authorization-code.js";
 import { OAuthError } from "./errors.js";
@@ -58,18 +58,70 @@ export class OAuthService {
     request: OAuthAuthorizationRequest,
     expectedManifestRevision?: number,
   ): Promise<IssuedAuthorizationGrant> {
+    return (
+      await this.authorizeWithPasswordIdentity(
+        username,
+        password,
+        ip,
+        request,
+        expectedManifestRevision,
+      )
+    ).grant;
+  }
+
+  /**
+   * Password verification plus code issuance, returning the verified account
+   * so the browser route can establish its SSO identity session without
+   * re-verifying the password.
+   */
+  async authorizeWithPasswordIdentity(
+    username: string,
+    password: string,
+    ip: string,
+    request: OAuthAuthorizationRequest,
+    expectedManifestRevision?: number,
+  ): Promise<{ grant: IssuedAuthorizationGrant; account: VerifiedBrowserAccount }> {
     const client = this.resolveRegisteredClient(request.client_id, request.redirect_uri);
     if (!client) {
       throw new OAuthError("OAUTH_UNAUTHORIZED_CLIENT", 400, "OAuth client or redirect URI is not registered");
     }
     const account = await this.authService.authenticate(username, password, ip);
+    return {
+      account,
+      grant: this.issueForClient(client, account.id, request, expectedManifestRevision),
+    };
+  }
+
+  /**
+   * Issue for an already-verified first-party browser identity. This is an
+   * authorization decision only after the user explicitly confirms it; an
+   * existing cookie alone must not create a code.
+   */
+  authorizeWithAccount(
+    accountId: string,
+    request: OAuthAuthorizationRequest,
+    expectedManifestRevision?: number,
+  ): IssuedAuthorizationGrant {
+    const client = this.resolveRegisteredClient(request.client_id, request.redirect_uri);
+    if (!client) {
+      throw new OAuthError("OAUTH_UNAUTHORIZED_CLIENT", 400, "OAuth client or redirect URI is not registered");
+    }
+    return this.issueForClient(client, accountId, request, expectedManifestRevision);
+  }
+
+  private issueForClient(
+    client: LoginClient,
+    accountId: string,
+    request: OAuthAuthorizationRequest,
+    expectedManifestRevision?: number,
+  ): IssuedAuthorizationGrant {
     if (client.platform === "web") {
       return this.repository.applicationOAuth.issue(
-        account.id, request, this.now(), this.options.codeTtlSeconds,
+        accountId, request, this.now(), this.options.codeTtlSeconds,
         expectedManifestRevision ?? client.manifestRevision,
       );
     }
-    return this.issueForAccount(account.id, request);
+    return this.issueForAccount(accountId, request);
   }
 
   /**

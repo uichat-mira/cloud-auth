@@ -11,7 +11,7 @@ V1 使用 OAuth 授权码 + PKCE S256 的公开客户端模式，不要求独立
 ## 登录
 
 1. 浏览器 GET /v1/oauth/authorize，字段 response_type=code、client_id、redirect_uri、state、code_challenge、code_challenge_method=S256。
-2. Mira ID 展示应用名称、验证域名、将关联的服务及 scope，用户通过 Mira ID 的密码/CSRF 表单主动确认；声明 revision 在授权确认及兑换时均复核。
+2. Mira ID 展示应用名称、验证域名、将关联的服务及 scope。未登录时通过密码/CSRF 表单主动确认并建立浏览器 SSO 会话；已登录时显示当前账号并要求独立授权确认，不重复输入密码。声明 revision 在授权确认及兑换时均复核。浏览器退出不等于撤销既有应用授权；浏览器身份、应用会话与原生 Cloud Session 独立。
 3. 成功签发授权码后，声明接受 text/html 的浏览器获得统一品牌结果页，自动返回并提供指向精确已验证 callback 的手动返回；非 HTML 调用保留原 HTTP 303。仅将 code/state 交给该 callback，不把授权码签发描述为应用登录完成。未验证的 callback 不会被渲染为可跳转地址；机器 API 错误合同不变。应用服务端提交 POST /v1/oauth/token，标准 application/x-www-form-urlencoded 或严格 JSON，仅包含 grant_type=authorization_code、client_id、redirect_uri、code、code_verifier。不得提交 installation_id、platform、client_secret 或额外字段。
 4. 响应 applicationOAuthTokenResponseSchema：access_token（独立 opaque mas_v1 token）、token_type=Bearer、expires_in（最长 3600 秒）、expiresAt（ISO）、issuer=mira:cloud-auth、subject（Mira 账号 ID）、audience（精确 client_id）、appId（APP_ID）。凭据仅保存 digest，不生成原生设备或 Cloud Session。应用须同时验证 issuer、audience、appId、expiry，不得将其它应用的凭据当作自己的身份。
 
