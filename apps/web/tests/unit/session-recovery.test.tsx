@@ -52,6 +52,34 @@ describe("account return route is local and bounded", () => {
 });
 
 describe("shared Cloud Session recovery", () => {
+  it("automatically maintains browser login on user activity without clicking renewal", async () => {
+    const refresh = vi.fn(async (token?: string) => ({
+      ...issuedSession(token ?? "portal-token"),
+      expiresAt: future(),
+    }));
+    const { store } = mountPortal({
+      path: "/account/security",
+      session: { sessionToken: "portal-token", expiresAt: future() },
+      client: createFakeAuthClient({
+        hasBrowserSession: () => true,
+        restoreBrowserSession: refresh,
+      }),
+    });
+    await waitFor(() => expect(store.getState().status).toBe("authenticated"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      fireEvent.pointerDown(window);
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(store.getState().pending).toBeNull());
+      fireEvent.keyDown(window, { key: "Tab" });
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(store.getState().notice).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("resumes a deep-linked DC route after interactive login", async () => {
     const { router } = mountPortal({
       path: "/login?returnTo=%2Faccount%2Fservices%2Fdc",

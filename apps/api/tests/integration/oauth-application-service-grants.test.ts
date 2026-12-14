@@ -144,6 +144,54 @@ async function setup() {
 }
 
 describe("V1 registered application OAuth and instance service grants", () => {
+  it("uses one MID browser login for two distinct registered application consents", async () => {
+    const s = await setup();
+    const host = "localhost:80";
+    const browserOrigin = "http://localhost:80";
+    const login = await s.context.app.inject({
+      method: "POST", url: "/v1/auth/browser/login",
+      headers: { host, origin: browserOrigin }, payload: { username: "alice", password },
+    });
+    expect(login.statusCode).toBe(200);
+    const identity = login.cookies.map(c => c.name + "=" + c.value).join("; ");
+    const sessionCsrf = login.cookies.find(c => c.name === "mira_browser_csrf")!.value;
+    for (const id of [appA, appB]) {
+      const fields = new URLSearchParams({ response_type: "code", client_id: clientId(id),
+        redirect_uri: callback(id), state, code_challenge: challenge, code_challenge_method: "S256" });
+      const page = await s.context.app.inject({ method: "GET", url: "/v1/oauth/authorize?" + fields,
+        headers: { host, cookie: identity } });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toContain('name="decision" value="authorize"');
+      expect(page.body).not.toContain('name="password"');
+      expect(page.body).toContain("alice");
+      expect((await s.catalog()).some(x => x.appId === id)).toBe(false);
+      const csrf = page.cookies.find(c => c.name.startsWith("mira_oauth_csrf_"))!;
+      const browserSessionId = page.body.match(/name="browser_session_id" value="([^"]+)"/)?.[1];
+      expect(browserSessionId).toBeTruthy();
+      fields.set("csrf_token", csrf.value);
+      fields.set("manifest_revision", "1");
+      fields.set("decision", "authorize");
+      fields.set("browser_session_id", browserSessionId!);
+      const response = await s.context.app.inject({ method: "POST", url: "/v1/oauth/authorize",
+        headers: { host, cookie: identity + "; " + csrf.name + "=" + csrf.value,
+          "content-type": "application/x-www-form-urlencoded" }, payload: fields.toString() });
+      expect(response.statusCode).toBe(303);
+      const code = new URL(String(response.headers.location)).searchParams.get("code")!;
+      const exchange = await s.exchange(code, id);
+      expect(exchange.statusCode).toBe(200);
+      expect(applicationOAuthTokenResponseSchema.parse(exchange.json())).toMatchObject({ subject: s.alice.account.id, appId: id });
+    }
+    const logout = await s.context.app.inject({ method: "POST", url: "/v1/auth/browser/logout",
+      headers: { host, origin: browserOrigin, cookie: identity, "x-mira-csrf": sessionCsrf } });
+    expect(logout.statusCode).toBe(204);
+    const fields = new URLSearchParams({ response_type: "code", client_id: clientId(appA),
+      redirect_uri: callback(appA), state, code_challenge: challenge, code_challenge_method: "S256" });
+    const page = await s.context.app.inject({ method: "GET", url: "/v1/oauth/authorize?" + fields, headers: { cookie: identity } });
+    expect(page.body).toContain('name="password"');
+    // Browser sign-out does not revoke previously granted application services.
+    expect((await s.catalog()).map(x => x.appId).sort()).toEqual([appA, appB].sort());
+  });
+
   it("uses real browser authorization and atomic exchange without native session or device creation", async () => {
     const s = await setup();
     expect(await s.catalog()).toEqual([]);

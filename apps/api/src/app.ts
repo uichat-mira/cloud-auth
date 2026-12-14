@@ -87,7 +87,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   if (options.hostService) registerHostRoutes(app, options.hostService);
   if (options.hostGrantService) registerHostGrantRoutes(app, options.hostGrantService);
   if (options.oauthService) {
-    registerOAuthRoutes(app, options.oauthService);
+    if (!options.authService) {
+      throw new Error("OAuth routes require the shared AuthService");
+    }
+    registerOAuthRoutes(app, options.oauthService, options.authService);
   }
   if (options.serviceCredentialService) {
     registerServiceCredentialRoutes(app, options.serviceCredentialService);
