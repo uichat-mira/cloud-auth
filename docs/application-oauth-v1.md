@@ -17,10 +17,37 @@ V1 使用 OAuth 授权码 + PKCE S256 的公开客户端模式，不要求独立
 
 一次成功兑换在 SQLite 同一 writer transaction 内校验并消费一次性 code、调用 ApplicationServiceRepository.establishLoginGrants、创建应用会话。任一写入失败全部回滚。服务授权只有 application_service_grants 一份台账；普通 Mira ID 登录、其它应用登录、会话查询、续期不授予服务。会话是身份凭据，不替代邮件等业务资源的实际授权。
 
+## 持续授权（OPS-062）
+
+已登记的公开客户端可以在授权请求中附加 `scope=offline_access`，明确申请独立于浏览器登录的长期应用授权。MID 在密码授权页和已有浏览器身份的确认页展示持续访问说明，只有用户主动确认后才将该选择写入一次性授权码。原生客户端不支持此 scope；授权码兑换的请求格式不变。未申请持续授权的既有应用严格保留原响应字段（狐邮、观澜等不需要迁移）。
+
+申请持续授权时，授权码兑换仍在原事务内建立已有服务 grant 台账，并新增以下响应字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `scope` | `offline_access` |
+| `refresh_token` | 独立 opaque `mar_v1` 凭据，仅在签发/轮换成功时返回明文 |
+| `refreshExpiresAt` | 当前闲置截止时间（默认 90 天） |
+| `refreshAbsoluteExpiresAt` | 本次授权绝对截止时间（365 天，不随轮换延长） |
+
+Access Token 仍为 `mas_v1`，有效期最长 1 小时，且不得超过长期授权截止时间。持续授权不是永久令牌；浏览器退出与应用长期授权相互独立。
+
+### 刷新与撤销
+
+- POST /v1/oauth/token：`grant_type=refresh_token`、精确登记的 `client_id`、当前 `refresh_token`，支持严格 JSON 或标准表单。不得提交 client_secret、AppSecret、scope 或其他字段。响应为同一长期授权格式；每次成功返回新 Access Token 与新 Refresh Token，客户端须原子保存新凭据。
+- SQLite writer transaction 原子消费旧 refresh、签发新 access/refresh、推进闲置期限。原始应用会话是授权族的生命周期锚点，access 到期不使长期授权失效；所有成员仍受账号、实例、client_id、声明 revision 与撤销状态限制。不增加第二套 service grant 台账。
+- 刷新不调用 establishLoginGrants，不恢复已撤销服务、不扩大授权。GET /v1/oauth/application-session/services：应用 Access Token 查询当前账号在本实例仍有效的服务目录，响应使用 applicationServiceCatalogSchema；不返回其他实例的服务，也不签发服务票据。
+- 每个授权族只有一个可轮换 refresh。匹配原 client 的已消费 refresh 被重放时，撤销该族及所有尚有效 access，提交撤销后返回 HTTP 400 / OAUTH_INVALID_GRANT。不同 client、错误摘要、未知/过期/撤销 refresh 同样返回 invalid grant，但不会误撤销别的授权族。保留有效授权族的消费摘要，不设固定轮换次数；过期或撤销族的 refresh 历史可回收。
+- 客户端必须对同一授权族执行 single-flight refresh。并发使用同一 refresh 时至多一次兑换成功；重放使全族失效。若网络在提交后丢失响应，无法判断旧 refresh 是否已消费，不能盲目并发或重复使用旧凭据；重新取得用户授权是明确恢复路径。已确定事务未提交的临时故障不消耗 refresh，服务端 5xx 不等于撤销。不得自动重放此前的业务操作。
+- POST /v1/oauth/revoke：`client_id`、`token`（access 或 refresh）、可选 `token_type_hint`。匹配真实摘要和 client 的长期凭据撤销整个授权族；短期 access 仅撤销自身。未知/已撤销/其他 client 的凭据返回相同 HTTP 200。应用会话 logout 对长期授权同样撤销该族，不撤销其余服务 grant。
+- 账号停用/拒绝准入、改密/重置、实例停用、账号主动应用撤权均永久失效相关族；重新启用不复活。声明 revision 变化后旧族不能刷新。服务级撤权仅使对应服务失效且撤销未消费的旧授权码，身份续期仍可继续；离线签名服务票据按自己的 exp 到期。
+
+此方案遵循 RFC 9700 §4.14 的公开客户端轮换与重放检测和 RFC 7009 撤销语义；未使用 confidential-client 凭据或登记 AppSecret。迁移 019 为新增字段和表，历史授权码默认不申请持续授权；旧版本回退不具备 refresh 能力，生产上线须按环境纪律验证迁移与回滚，不假称旧版本可消费新协议。
+
 ## 会话和授权生命周期
 
 - GET /v1/oauth/application-session：以应用 access_token 作为 Bearer 获取 issuer、subject、audience、appId、expiresAt；服务端核对当前账号、应用启用状态、声明 revision、凭据 digest 和有效期。不返回 Cloud Session 或其它资源权限。
-- POST /v1/oauth/application-session/logout：应用凭据，204；仅撤销该应用会话，保留用户主动授予的服务权限。应用须自行退出本地业务会话。
+- POST /v1/oauth/application-session/logout：应用凭据，204；短期凭据仅撤销该应用会话；长期凭据撤销对应授权族，保留用户主动授予的服务权限。应用须自行退出本地业务会话。
 - POST /v1/account/application-authorizations/:appId/revoke：账号 Cloud Session，204；撤销当前账号对该实例的全部服务 grant、应用会话及已签发未消费的 code，不能影响其它账号/实例。之后须主动重新登录。
 - POST /v1/account/applications/:appId/status：所有者账号 Cloud Session，JSON {"disabled":true/false}，204。停用撤销该实例所有账号的 grant、会话、待兑换 code；启用不恢复。我的应用提供相应操作。移除 ownership 不等于停用或主动撤销用户授权。
 - 服务粒度撤权保留其余服务，但使该账号对该实例此前尚未消费的 code 失效，避免旧 code 恢复撤销的服务。密码变更/重置撤销应用会话及待兑换 code；账号停用/拒绝准入亦撤销服务 grant。
