@@ -33,7 +33,7 @@ Request:
 }
 ```
 
-`device` is optional. Existing browser and older-client callers that omit it keep the OPS-006 unbound-session behavior. Desktop/Mobile clients may include their existing installation identity to have the newly issued Cloud Session atomically bound to that account-owned, non-revoked Mira Device. A device context that is unknown for the account, revoked, or platform-mismatched returns `401 AUTH_DEVICE_REJECTED` and no session. A reinstall or new installation must first sign in without device context and register its new installation through `POST /v1/devices`; it is never rebound from hardware identifiers.
+`device` is optional. Older-client callers that omit it keep the OPS-006 unbound-session behavior. Desktop/Mobile clients may include their existing installation identity to have the newly issued Cloud Session atomically bound to that account-owned, non-revoked Mira Device. A device context that is unknown for the account, revoked, or platform-mismatched returns `401 AUTH_DEVICE_REJECTED` and no session. A reinstall or new installation must first sign in without device context and register its new installation through `POST /v1/devices`; it is never rebound from hardware identifiers.
 
 Success returns:
 
@@ -196,11 +196,20 @@ V0 uses installation identity plus possession of a Cloud Session. It does not pr
 
 ### Web Account Portal client
 
-The Account Portal uses the shared OPS-006 contracts to validate auth responses and errors at runtime. Route components call login, restore, renewal, and logout operations through the auth state layer; they do not issue raw HTTP requests or read bearer tokens.
+The Account Portal uses the shared OPS-006 contracts to validate auth responses and errors at runtime. Route components call login, restore, renewal, and logout operations through the auth state layer; they do not issue raw HTTP requests or read browser credentials.
 
-Browser persistence is behind a `SessionStorageAdapter`. The current Portal implementation uses `sessionStorage`, but the adapter boundary keeps native secure-storage implementations from inheriting browser-only assumptions. Zustand holds only client auth/UI state such as status, current account identity, expiry, pending operations, and stable failure state.
+OPS-061 separates browser identity from application authorization. A same-origin Portal/SSO login establishes a persistent browser identity session in a `Secure`/`HttpOnly`, `SameSite=Lax` cookie. The cookie contains an opaque `mbs_v1` secret; SQLite stores only its SHA-256 hash plus the CSRF-token hash. This is **not** a `sessionStorage` to `localStorage` change: browser close/reopen works because the credential is an HttpOnly cookie, not JavaScript-readable storage.
 
-A `401` invalidates and clears the local Cloud Session. Network, `503`, and malformed-response failures preserve a stored session and surface a retryable state instead of presenting the user as logged out. `429` and malformed responses become stable user-facing failures rather than uncaught exceptions. Logout clears the local Cloud Session only after a `204` or an explicit `401 AUTH_REAUTH_REQUIRED`; transient logout failures preserve the stored session so the operation can be retried.
+- Sliding idle lifetime: 30 days (`MIRA_AUTH_BROWSER_SESSION_IDLE_SECONDS`).
+- Absolute maximum: 90 days (`MIRA_AUTH_BROWSER_SESSION_MAX_SECONDS`).
+- Both are enforced server-side on every browser-session use; the absolute cap is never extended.
+- Portal login and restore require same-origin requests. The OAuth authorization endpoint also refreshes the cookie when a valid browser identity visits its consent page.
+- A new login always creates a new browser session; an existing cookie is not adopted as the new identity.
+- `POST /v1/auth/browser/login` creates a new browser identity after password verification. `POST /v1/auth/browser/session` restores a Portal Cloud Session linked to that browser identity and requires the double-submit `X-Mira-CSRF` header plus same-origin request. The bearer cannot outlive the browser session. A matching valid bearer is extended in place; another browser's or an expired bearer is never renewed. The Portal requests this endpoint on actual user activity (at most once per five minutes during normal use, with a shorter retry interval near expiry or after a transient failure), and on explicit renewal. It does not keep idle tabs signed in via a background heartbeat. Both cookies are refreshed by the endpoint. Native bearer renewal is unchanged.
+- `POST /v1/auth/browser/logout` revokes the browser identity and all its linked Portal Cloud Sessions without requiring a Bearer; it clears both cookies. Existing application grants and native Cloud Sessions remain independent.
+- Password change/reset, account deny, and account disable revoke all browser identities for the account. Re-enabling or re-allowing the account does not revive a revoked identity.
+
+Zustand holds only client auth/UI state such as status, current account identity, expiry, pending operations, and stable failure state. When the browser identity cookie is present, the Portal restores through the cookie endpoint even after a restart. Legacy sessions without the cookie use their original bearer restore until the next password login. A network failure is not an authentication verdict and preserves recoverable state; an explicit `401 AUTH_REAUTH_REQUIRED` signs the browser out.
 
 The `/account` Portal exposes a focused password-change form for the signed-in account. Wrong-current-password and password-policy failures keep the local session usable. A successful change clears the local Cloud Session and presents a forced re-login confirmation, matching the server-side revocation of every Cloud Session.
 

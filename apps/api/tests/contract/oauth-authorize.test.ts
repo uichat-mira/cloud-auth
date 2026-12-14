@@ -380,7 +380,7 @@ describe("OAuth browser result presentation", () => {
       expect(response.headers["content-type"]).toContain("text/html");
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.headers["referrer-policy"]).toBe("no-referrer");
-      expect(response.headers["set-cookie"]).toContain("Max-Age=0");
+      expect(String(response.headers["set-cookie"])).toContain("Max-Age=0");
       expect(response.body).toContain("授权成功");
       expect(response.body).toContain("完成会话兑换后才算登录成功");
       expect(response.body).not.toContain(password);
@@ -501,7 +501,7 @@ describe("OAuth form CSRF isolation", () => {
         expect(response.statusCode).toBe(200);
         expect(response.body).toContain("授权成功");
         expect(String(response.headers["set-cookie"]).split(";")[0]).toBe(names[index] + "=");
-        expect(response.headers["set-cookie"]).toContain("Max-Age=0");
+        expect(String(response.headers["set-cookie"])).toContain("Max-Age=0");
       }
       for (const cookie of [cookies[1]!, cookies[0] + "; " + cookies[0], names[0] + "=" + cookies[1]!.split("=")[1]]) {
         const rejected = await submit(0, cookie);

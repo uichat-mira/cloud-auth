@@ -9,6 +9,8 @@ describe("loadConfig", () => {
       databasePath: "./data/auth.sqlite",
       logLevel: "info",
       sessionTtlSeconds: 2_592_000,
+      browserSessionIdleTtlSeconds: 2_592_000,
+      browserSessionMaxTtlSeconds: 7_776_000,
       oauthAuthorizationCodeTtlSeconds: 300,
       hostLeaseSeconds: 120,
       hostGrantSnapshotTtlSeconds: 300,

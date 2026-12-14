@@ -24,6 +24,8 @@ export interface AppConfig {
   databasePath: string;
   logLevel: string;
   sessionTtlSeconds: number;
+  browserSessionIdleTtlSeconds: number;
+  browserSessionMaxTtlSeconds: number;
   oauthAuthorizationCodeTtlSeconds: number;
   hostLeaseSeconds: number;
   hostGrantSnapshotTtlSeconds: number;
@@ -39,6 +41,23 @@ export interface AppConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = readInteger(env, "PORT", 8788, 1, 65_535);
   const sessionTtlSeconds = readInteger(env, "MIRA_AUTH_SESSION_TTL_SECONDS", 2_592_000, 3_600, 7_776_000);
+  const browserSessionIdleTtlSeconds = readInteger(
+    env,
+    "MIRA_AUTH_BROWSER_SESSION_IDLE_SECONDS",
+    2_592_000,
+    3_600,
+    7_776_000,
+  );
+  const browserSessionMaxTtlSeconds = readInteger(
+    env,
+    "MIRA_AUTH_BROWSER_SESSION_MAX_SECONDS",
+    7_776_000,
+    3_600,
+    7_776_000,
+  );
+  if (browserSessionIdleTtlSeconds > browserSessionMaxTtlSeconds) {
+    throw new Error("MIRA_AUTH_BROWSER_SESSION_IDLE_SECONDS must not exceed the maximum");
+  }
   const oauthAuthorizationCodeTtlSeconds = readInteger(
     env,
     "MIRA_AUTH_OAUTH_CODE_TTL_SECONDS",
@@ -73,6 +92,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databasePath: env.MIRA_AUTH_DB_PATH ?? "./data/auth.sqlite",
     logLevel: env.LOG_LEVEL ?? "info",
     sessionTtlSeconds,
+    browserSessionIdleTtlSeconds,
+    browserSessionMaxTtlSeconds,
     oauthAuthorizationCodeTtlSeconds,
     hostLeaseSeconds,
     hostGrantSnapshotTtlSeconds,
