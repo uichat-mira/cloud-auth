@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   applicationManifestSchema,
   applicationOAuthTokenResponseSchema,
+  applicationOAuthIdentitySchema,
+  applicationOAuthProfileSchema,
   applicationOAuthLongTokenResponseSchema,
   applicationServiceCatalogSchema,
   applicationServiceCredentialSchema,
@@ -176,6 +178,65 @@ async function setup() {
   });
   return { context, alice, bob, authorize, exchange, catalog, credential, agentCredential, appSession, count, status, instances, manifests };
 }
+
+describe("OPS-063 application account profile", () => {
+  const path = "/v1/oauth/application-session/profile";
+  const profile = (s: Awaited<ReturnType<typeof setup>>, token: string, suffix = "") =>
+    s.context.app.inject({ method: "GET", url: path + suffix, headers: bearer(token) });
+  const exchange = async (s: Awaited<ReturnType<typeof setup>>, username = "alice") =>
+    applicationOAuthTokenResponseSchema.parse((await s.exchange(await s.authorize(appA, username))).json());
+
+  it("returns only the current account's authoritative username and preserves strict identity contracts", async () => {
+    const s = await setup();
+    const a = await exchange(s);
+    const b = await exchange(s, "bob");
+    const grants = s.count("application_service_grants");
+    const sessions = s.count("application_oauth_sessions");
+    for (const [token, account, username] of [[a.access_token, s.alice.account.id, "alice"], [b.access_token, s.bob.account.id, "bob"]] as const) {
+      const res = await profile(s, token);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(applicationOAuthProfileSchema.parse(res.json())).toEqual({ subject: account, preferred_username: username });
+      expect(res.json()).toEqual({ subject: account, preferred_username: username });
+      expect(applicationOAuthIdentitySchema.parse((await s.appSession(token)).json()).subject).toBe(account);
+    }
+    expect((await profile(s, a.access_token, "?subject=" + s.bob.account.id)).statusCode).toBe(400);
+    expect(s.count("application_service_grants")).toBe(grants);
+    expect(s.count("application_oauth_sessions")).toBe(sessions);
+    expect(applicationOAuthProfileSchema.safeParse({ subject: a.subject }).success).toBe(false);
+    expect(applicationOAuthProfileSchema.safeParse({ subject: a.subject, preferred_username: "" }).success).toBe(false);
+  });
+
+  it("rejects missing, wrong, expired, revoked and disabled application credentials", async () => {
+    const s = await setup();
+    const a = await exchange(s);
+    const long = applicationOAuthLongTokenResponseSchema.parse((await s.exchange(await s.authorize(appA, "alice", false, true))).json());
+    for (const token of [secret, long.refresh_token, s.alice.sessionToken, "invalid", a.access_token.slice(0, -1) + (a.access_token.endsWith("A") ? "B" : "A")]) {
+      const res = await profile(s, token);
+      expect(res.statusCode).toBe(401);
+      expect(res.headers["cache-control"]).toBe("no-store");
+    }
+    expect((await s.context.app.inject({ method: "GET", url: path })).statusCode).toBe(401);
+    s.context.db.prepare("UPDATE application_oauth_sessions SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 1000).toISOString(), a.access_token.split(".")[1]!);
+    expect((await profile(s, a.access_token)).statusCode).toBe(401);
+    expect((await profile(s, long.access_token)).statusCode).toBe(200);
+    expect((await s.context.app.inject({ method: "POST", url: "/v1/oauth/application-session/logout", headers: bearer(long.access_token) })).statusCode).toBe(204);
+    expect((await profile(s, long.access_token)).statusCode).toBe(401);
+    const disabled = await exchange(s);
+    s.context.service.setDisabled("alice", true);
+    expect((await profile(s, disabled.access_token)).statusCode).toBe(401);
+    s.context.service.setDisabled("alice", false);
+    const instance = await exchange(s);
+    expect((await s.status(true)).statusCode).toBe(204);
+    expect((await profile(s, instance.access_token)).statusCode).toBe(401);
+    expect((await s.status(false)).statusCode).toBe(204);
+    const revision = await exchange(s);
+    s.manifests.set(origin(appA), declaration(appA, 2));
+    await s.instances.register(s.bob.account.id, { origin: origin(appA), appId: appA, appSecret: secret });
+    expect((await profile(s, revision.access_token)).statusCode).toBe(401);
+  });
+});
 
 describe("OPS-062 application refresh lifecycle", () => {
   const exchangeLong = async (s: Awaited<ReturnType<typeof setup>>, app = appA, username = "alice") =>
