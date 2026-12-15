@@ -20,6 +20,14 @@ export function registerApplicationOAuthRoutes(app: FastifyInstance, db: Databas
       return reply.header("cache-control", "no-store").send(repository.identity(readBearerToken(request), new Date()));
     } catch (error) { return fail(reply, error); }
   });
+  app.get("/v1/oauth/application-session/profile", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    try {
+      if (Object.keys(request.query as Record<string, unknown>).length !== 0)
+        throw new OAuthError("OAUTH_INVALID_REQUEST", 400, "Account profile does not accept query parameters");
+      return reply.send(repository.profile(readBearerToken(request), new Date()));
+    } catch (error) { return fail(reply, error); }
+  });
   app.get("/v1/oauth/application-session/services", async (request, reply) => {
     try {
       const identity = repository.identity(readBearerToken(request), new Date());

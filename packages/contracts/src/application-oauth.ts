@@ -21,6 +21,16 @@ export const applicationOAuthIdentitySchema = z.object({
   expiresAt: z.iso.datetime(),
 }).strict();
 
+// Display data is separate from the strict V1 identity and token contracts.
+export const applicationOAuthProfileSchema = z.object({
+  subject: z.string().min(1),
+  preferred_username: z.string().min(1),
+  name: z.string().min(1).optional(),
+  picture: z.url().optional(),
+}).strict();
+
+export type ApplicationOAuthProfile = z.infer<typeof applicationOAuthProfileSchema>;
+
 export const applicationOAuthTokenResponseSchema = applicationOAuthIdentitySchema.extend({
   access_token: z.string().regex(/^mas_v1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/),
   token_type: z.literal("Bearer"),
