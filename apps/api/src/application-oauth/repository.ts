@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   applicationManifestSchema, oauthClientIdSchema, findFirstPartyOAuthClient, WHO_YOU_WEB_OAUTH_CLIENT_ID,
-  type ApplicationOAuthIdentity, type ApplicationOAuthTokenRequest,
+  type ApplicationOAuthIdentity, type ApplicationOAuthProfile, type ApplicationOAuthTokenRequest,
   type ApplicationOAuthTokenResponse, type ApplicationOAuthLongTokenResponse, type ApplicationOAuthRefreshRequest,
   type ApplicationOAuthRevokeRequest, type OAuthAuthorizationRequest,
 } from "@uichat-mira/cloud-auth-contracts";
@@ -248,6 +248,14 @@ export class ApplicationOAuthRepository {
     const row = this.session(token, now);
     return { issuer: "mira:cloud-auth", subject: row.account_id, audience: row.client_id,
       appId: row.app_id, expiresAt: row.expires_at };
+  }
+
+  profile(token: string, now: Date): ApplicationOAuthProfile {
+    const row = this.session(token, now);
+    const account = this.db.prepare("SELECT username FROM accounts WHERE id = ? AND is_allowed = 1 AND disabled_at IS NULL")
+      .get(row.account_id) as { username: string } | undefined;
+    if (!account) throw reauth();
+    return { subject: row.account_id, preferred_username: account.username };
   }
 
   logout(token: string, now: Date): void {
