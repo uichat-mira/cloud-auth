@@ -54,6 +54,29 @@ Access Token 仍为 `mas_v1`，有效期最长 1 小时，且不得超过长期�
 - manifestRevision 发生变化时当前候选采用保守重新授权策略：旧 code、应用会话、服务 grant 均失效，即使后续恢复原服务声明也不自动恢复。登记 AppSecret 轮换不使 OAuth 凭据变成管理凭据；只有再次验证登记凭据才能更新登记元信息。
 - 应用不得把本地业务 cookie 视为永久 Mira ID 授权；受保护业务操作应复核应用会话有效性。已签发的独立服务离线票据按其 exp 自然到期，不宣称瞬时撤销。
 
+## 当前账户展示资料（OPS-063）
+
+应用完成现有授权码交换后，可以在可信服务端使用本应用的 Access Token 查询当前账号展示资料：
+
+```http
+GET /v1/oauth/application-session/profile
+Authorization: Bearer <application access token>
+```
+
+HTTP 200，`Cache-Control: no-store`，响应使用共享 `applicationOAuthProfileSchema`：
+
+```json
+{
+  "subject": "account-id",
+  "preferred_username": "alice"
+}
+```
+
+- `subject` 与已验证的应用会话一致，仍是唯一身份标识；`preferred_username` 来自当前 accounts.username，仅用于展示，不用于授权或替代 subject。
+- `name`（独立显示名）与 `picture`（头像 URL）为可选资料，目前账号数据模型没有这两项，响应省略。客户端可直接展示用户名，不将 UUID 作为用户名。
+- 接口不接受查询参数，不支持查询其他账号。错误、过期、撤销、账号禁用或实例失效的应用 Access Token 被拒绝；Refresh Token、Cloud Session、AppSecret 不可使用。查询不会创建会话或服务授权。
+- 现有 token、refresh 与 application-session 响应完全不变。此接口借鉴 UserInfo 语义，不是 OIDC UserInfo 实现，也不签发 ID token。
+
 ## 破坏性切换
 
 原生 Desktop/Mobile OAuth 仅原生客户端可取得原生 Cloud Session。旧 who-you-web 和 trusted application 的 OAuth admission 已关闭；迁移 015 撤销历史非原生 OAuth 签发的 Cloud Session 及尚未兑换的旧 code。原生和直接账号会话不受影响。狐邮 OPS-048 与 Mobile MOB-105 已合入 dev；旧 registry/management 路由与 CLI 在 OPS-052 收尾中删除，V1 无读写桥接、fallback、alias。生产晋级由 OPS-053 联验及发布授权决定。
