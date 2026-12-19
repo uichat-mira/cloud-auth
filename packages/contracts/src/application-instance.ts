@@ -57,12 +57,23 @@ export const applicationRiskHintSchema = z.string().regex(/^[a-z][a-z0-9-]{0,79}
 
 const toolNameSchema = z.string().min(1).max(200);
 
+const applicationCapabilityEndpointSchema = z.object({
+  method: z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
+  path: z.string().min(1).max(512),
+}).strict();
+
 export const applicationCapabilitySchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/),
   title: z.string().trim().min(1).max(100),
   description: z.string().trim().min(1).max(500).optional(),
   toolRefs: z.array(toolNameSchema).max(256).default([]),
   selectionWeightHint: z.number().min(0).max(1).optional(),
+  /**
+   * Public route metadata for non-MCP capabilities (for example an `http`
+   * cloud agent). It is presentation/discovery metadata only: Mira ID validates
+   * and preserves it, never proxies or authorizes requests from it.
+   */
+  endpoints: z.array(applicationCapabilityEndpointSchema).max(128).optional(),
 }).strict();
 
 export const applicationToolGovernanceSchema = z.object({

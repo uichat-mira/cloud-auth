@@ -187,7 +187,7 @@ Mira 外层工具的规范身份固定为三元组：
 
 在单个服务声明内部，`toolRefs[]` 与 `toolGovernance[].toolRef` 只写 MCP tool name；`APP_ID` 与 `serviceId` 从所属应用/服务上下文继承。tool name 必须与标准 `tools/list` 返回值精确、区分大小写地匹配，不允许通配、别名或按描述猜测。
 
-- 能力分组只维护 tool name 的引用关系，不复制 description、inputSchema、outputSchema、ToolAnnotations 或调用语义。
+- 能力分组只维护 tool name 的引用关系，不复制 description、inputSchema、outputSchema、ToolAnnotations 或调用语义。非 MCP 服务可在 `capabilities[].endpoints` 附带可选的 `{ method, path }` 公开接口说明元数据；Mira ID 仅校验并原样保留，不据此代理请求或扩大授权。
 - 引用在当前 `tools/list` 中不存在时，该引用为 unresolved；客户端不得凭外层声明伪造一个工具。
 - `tools/list` 出现尚未分组的新工具时，工具仍可作为“未分组工具”参与标准发现；不得因为 Mira 外层分组缺失而吞掉一个本来合法、已授权、客户端支持的 MCP Tool。
 - 工具改名视为新的规范身份；旧引用保持 unresolved，直到发布者更新声明。manifestRevision 可用于缓存失效，但不能改变工具身份语义。

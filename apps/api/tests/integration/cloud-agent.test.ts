@@ -58,6 +58,17 @@ function conversationService(
     resource: origin + "/v1",
     scopes: ["conversation"],
     targets: ["mobile"],
+    capabilities: [
+      {
+        id: "conversation",
+        title: "多轮对话与长期记忆",
+        toolRefs: [],
+        endpoints: [
+          { method: "GET", path: "/v1/conversations" },
+          { method: "POST", path: "/v1/conversations/:conversationId/messages" },
+        ],
+      },
+    ],
     ...overrides,
   };
 }
@@ -286,6 +297,34 @@ describe("cloud agent auto discovery", () => {
     const { ctx } = await setup();
     const response = await cloudAgents(ctx);
     expect(response.statusCode).toBe(401);
+  });
+
+  it("keeps returning healthy agents when another instance has an unreadable manifest", async () => {
+    const { ctx, alice } = await setup();
+    const now = new Date().toISOString();
+    ctx.db.prepare(
+      `INSERT INTO application_instances(
+         app_id, owner_account_id, origin, project_id, display_name,
+         manifest_revision, manifest_json, disabled_at, created_at, updated_at
+       ) VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    ).run(
+      "app-legacy-broken-0001",
+      "https://legacy.example",
+      "legacy",
+      "Legacy",
+      1,
+      "{not-valid-manifest",
+      now,
+      now,
+    );
+    const response = await cloudAgents(ctx, alice.sessionToken);
+    expect(response.statusCode).toBe(200);
+    const catalog = cloudAgentCatalogSchema.parse(response.json());
+    expect(catalog.agents.map((entry) => entry.appId)).toEqual([appPiA, appPiB]);
+    expect(catalog.agents[0]?.capabilities?.[0]?.endpoints).toEqual([
+      { method: "GET", path: "/v1/conversations" },
+      { method: "POST", path: "/v1/conversations/:conversationId/messages" },
+    ]);
   });
 
   it("respects explicit revocation per account and refreshes revised declarations", async () => {

@@ -118,4 +118,39 @@ describe("application instance V1 contract", () => {
       services: [{ ...service, type: "future-service-type" }],
     }).success).toBe(true);
   });
+
+  it("accepts capability endpoints metadata on non-MCP services while staying strict", () => {
+    const conversation = {
+      serviceId: "conversation",
+      name: "Conversation",
+      type: "http",
+      protocol: { name: "http", version: "1", endpoint: origin + "/v1/conversations" },
+      resource: origin + "/v1",
+      scopes: ["conversation"],
+      targets: ["mobile"],
+      capabilities: [
+        {
+          id: "conversation",
+          title: "Conversation",
+          endpoints: [
+            { method: "GET", path: "/v1/conversations" },
+            { method: "POST", path: "/v1/conversations/:conversationId/messages" },
+          ],
+        },
+      ],
+    };
+    const parsed = applicationManifestSchema.parse({ ...manifest, services: [conversation] });
+    expect(parsed.services[0]?.capabilities?.[0]?.endpoints).toEqual([
+      { method: "GET", path: "/v1/conversations" },
+      { method: "POST", path: "/v1/conversations/:conversationId/messages" },
+    ]);
+    expect(applicationManifestSchema.safeParse({
+      ...manifest,
+      services: [{ ...conversation, capabilities: [{ id: "conversation", title: "Conversation", unknownField: true }] }],
+    }).success).toBe(false);
+    expect(applicationManifestSchema.safeParse({
+      ...manifest,
+      services: [{ ...conversation, capabilities: [{ id: "conversation", title: "Conversation", endpoints: [{ method: "FETCH", path: "/v1" }] }] }],
+    }).success).toBe(false);
+  });
 });
