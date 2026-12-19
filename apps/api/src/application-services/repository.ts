@@ -247,7 +247,14 @@ export class ApplicationServiceRepository {
         ORDER BY app_id`,
     ).all() as InstanceRow[];
     for (const instance of instances) {
-      const manifest = this.manifest(instance);
+      let manifest: ApplicationManifest;
+      try {
+        manifest = this.manifest(instance);
+      } catch {
+        // One unrelated instance with an unreadable legacy manifest must not
+        // take down cloud-agent discovery for every signed-in account.
+        continue;
+      }
       for (const raw of manifest.services) {
         if (!isCloudAgentService(raw)) continue;
         const definition = normalizeDeclaration(raw);
