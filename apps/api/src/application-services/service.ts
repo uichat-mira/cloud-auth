@@ -2,9 +2,11 @@ import {
   applicationIdSchema,
   applicationServiceBindingRequestSchema,
   applicationServiceCatalogSchema,
+  cloudAgentCatalogSchema,
   serviceIdSchema,
   type ApplicationServiceCatalog,
   type ApplicationServiceCredential,
+  type CloudAgentCatalog,
 } from "@uichat-mira/cloud-auth-contracts";
 import type { ServiceCredentialService } from "../service-credentials/service.js";
 import {
@@ -21,6 +23,12 @@ export class ApplicationServiceService {
   catalog(accountId: string): ApplicationServiceCatalog {
     return applicationServiceCatalogSchema.parse({
       services: this.repository.list(accountId),
+    });
+  }
+
+  cloudAgents(accountId: string): CloudAgentCatalog {
+    return cloudAgentCatalogSchema.parse({
+      agents: this.repository.listCloudAgents(accountId),
     });
   }
 
