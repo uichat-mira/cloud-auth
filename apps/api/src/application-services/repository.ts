@@ -60,6 +60,24 @@ function encodeDeclaration(definition: ApplicationManifest["services"][number]):
   return JSON.stringify(normalizeDeclaration(definition));
 }
 
+/**
+ * Cloud agents are non-MCP service declarations applicable to mobile. They are
+ * auto-discovered and auto-granted to every signed-in account; MCP services
+ * keep the explicit login-grant model.
+ */
+function isCloudAgentService(
+  service: Pick<
+    ApplicationManifest["services"][number],
+    "type" | "protocol" | "targets"
+  >,
+): boolean {
+  return (
+    service.type !== "mcp" &&
+    service.protocol.name !== "mcp" &&
+    (service.targets === undefined || service.targets.includes("mobile"))
+  );
+}
+
 export class ApplicationServiceRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -204,6 +222,76 @@ export class ApplicationServiceRepository {
       if (entry) entries.push(entry);
     }
     return entries;
+  }
+
+  /**
+   * Lists cloud agents currently registered in Mira ID for a signed-in account.
+   * Non-MCP mobile service declarations are auto-granted so a terminal login is
+   * enough; explicit revocations stay respected and are never auto-restored.
+   */
+  listCloudAgents(accountId: string): ApplicationServiceCatalogEntry[] {
+    return this.transaction(() => {
+      this.ensureCloudAgentGrants(accountId, new Date().toISOString());
+      return this.list(accountId).filter((entry) => isCloudAgentService(entry));
+    });
+  }
+
+  private ensureCloudAgentGrants(accountId: string, now: string): void {
+    if (!this.db.isTransaction) {
+      throw new Error("Cloud agent grants require a writer transaction");
+    }
+    const instances = this.db.prepare(
+      `SELECT app_id, project_id, manifest_revision, manifest_json
+         FROM application_instances
+        WHERE disabled_at IS NULL
+        ORDER BY app_id`,
+    ).all() as InstanceRow[];
+    for (const instance of instances) {
+      const manifest = this.manifest(instance);
+      for (const raw of manifest.services) {
+        if (!isCloudAgentService(raw)) continue;
+        const definition = normalizeDeclaration(raw);
+        const encoded = JSON.stringify(definition);
+        const old = this.grant(accountId, manifest.appId, definition.serviceId);
+        if (old?.revoked_at != null) continue;
+        if (
+          old &&
+          old.revoked_at === null &&
+          old.project_id === manifest.projectId &&
+          old.resource === definition.resource &&
+          old.definition_json === encoded &&
+          old.manifest_revision === manifest.manifestRevision
+        ) {
+          continue;
+        }
+        const revision = (old?.revision ?? 0) + 1;
+        this.db.prepare(
+          `INSERT INTO application_service_grants(
+             account_id, app_id, service_id, project_id, resource, definition_json,
+             manifest_revision, revision, granted_at, updated_at, revoked_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT(account_id, app_id, service_id) DO UPDATE SET
+             project_id = excluded.project_id,
+             resource = excluded.resource,
+             definition_json = excluded.definition_json,
+             manifest_revision = excluded.manifest_revision,
+             revision = excluded.revision,
+             updated_at = excluded.updated_at,
+             revoked_at = NULL`,
+        ).run(
+          accountId,
+          manifest.appId,
+          definition.serviceId,
+          manifest.projectId,
+          definition.resource,
+          encoded,
+          manifest.manifestRevision,
+          revision,
+          old?.granted_at ?? now,
+          now,
+        );
+      }
+    }
   }
 
   /**

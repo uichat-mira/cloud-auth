@@ -39,6 +39,17 @@ export function registerApplicationServiceRoutes(
     }
   });
 
+  app.get("/v1/cloud-agents", async (request, reply) => {
+    try {
+      const account = auth.requireAccountIdentity(readBearerToken(request));
+      return reply
+        .header("cache-control", "no-store")
+        .send(service.cloudAgents(account.id));
+    } catch (error) {
+      return failure(reply, error);
+    }
+  });
+
   app.post<{ Params: { appId: string; serviceId: string } }>(
     "/v1/application-services/:appId/:serviceId/revoke",
     async (request, reply) => {
