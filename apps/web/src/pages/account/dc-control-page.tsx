@@ -51,6 +51,7 @@ function DcNodeCard({ node }: { node: DcNode }) {
   const [policyError, setPolicyError] = useState("");
   const [stopOpen, setStopOpen] = useState(false);
   const [lastRead, setLastRead] = useState(0);
+  // eslint-disable-next-line react-hooks/purity -- initial countdown value before the first interval tick
   const [clock, setClock] = useState(Date.now());
   const lastPolicy = useRef<DcPolicy | null>(null);
   const busyRef = useRef(false);
@@ -99,6 +100,7 @@ function DcNodeCard({ node }: { node: DcNode }) {
 
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch synchronizes the server snapshot
     void refresh(false, controller.signal);
     const polling = window.setInterval(() => {
       if (!document.hidden) void refresh(true);
