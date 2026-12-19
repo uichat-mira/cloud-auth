@@ -56,6 +56,17 @@ export const applicationServiceCatalogSchema = z
   .strict();
 
 /**
+ * Mobile cloud-agent directory: enabled registered applications that declare
+ * non-MCP mobile services. Entries reuse the exact instance-service catalog
+ * shape so grants, revisions and credential issuance stay in one authority.
+ */
+export const cloudAgentCatalogSchema = z
+  .object({
+    agents: z.array(applicationServiceCatalogEntrySchema),
+  })
+  .strict();
+
+/**
  * Credential/revoke request. The caller must repeat the exact protected
  * resource and the catalog revision it is acting on. Account, device, issuer,
  * key id and scopes are derived server-side.
@@ -105,6 +116,7 @@ export type ApplicationServiceCatalogEntry = z.infer<
   typeof applicationServiceCatalogEntrySchema
 >;
 export type ApplicationServiceCatalog = z.infer<typeof applicationServiceCatalogSchema>;
+export type CloudAgentCatalog = z.infer<typeof cloudAgentCatalogSchema>;
 export type ApplicationServiceBindingRequest = z.infer<
   typeof applicationServiceBindingRequestSchema
 >;

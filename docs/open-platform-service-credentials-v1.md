@@ -89,6 +89,27 @@ Authorization: Bearer <Cloud Session>
 - `revision` 是账号 grant 修订；`manifestRevision` 是当前实例 manifest 修订。
 - 仅新增、替换或移除顶层 `iconUrl` 时保持 manifestRevision 不变，通过原登记 API 使用所有者身份及 AppSecret 刷新，授权、会话和短票不变。其他字段变化仍必须递增 manifestRevision；任何递增均使旧 grant 失效，即使随后恢复原声明也不恢复旧 grant。不要为纯图标变更递增授权修订。
 - 目录只是发现与声明信息，不是工具 schema、执行授权或业务权限。`capabilities`、`toolGovernance`、`extensions` 是 Mira 外层语义/治理提示，不替代标准 MCP `tools/list`、ToolAnnotations 或服务自身授权。
+- 目录原样投影当前声明中的 `type`、`protocol`（`name` / `version` / `endpoint`）、`resource` 与 `scopes`；`type` / `protocol.name` 不要求为 `mcp`，服务端不按类型过滤、改写或补齐。非 MCP 条目与 MCP 条目使用同一 `APP_ID + serviceId + resource` 身份和同一套目录/取票规则。
+- 非 MCP 类型只表示可被发现、可按其精确 `resource` 取得短期凭据，不表示 Mira 理解或代理其业务协议，也不进入 MCP client 的 discovery、`tools/list`、`tools/call` 链路。
+
+### 3.1 云智能体自动发现（`/v1/cloud-agents`）
+
+云智能体（非 MCP、面向 mobile 的服务声明，典型如 cloud-pi 的 `conversation`）不需要用户再次登录应用授权。
+已登录 Mira ID 的账号读取云智能体目录时，Cloud Auth 会把所有已登记且启用实例中的这类声明幂等写入该账号的
+`application_service_grants`（同一账号多台终端共享同一 grant）。
+
+```http
+GET /v1/cloud-agents
+Authorization: Bearer <Cloud Session>
+```
+
+- 响应 `Cache-Control: no-store`，格式 `{ "agents": [ ... ] }`，条目与 `/v1/application-services` 完全一致。
+- 每台接入 Cloud Auth 的 cloud-pi 实例各占一条；未接入、已禁用或仅面向 desktop 的实例不出现；MCP 服务
+  不进入云智能体目录，仍走应用登录 grant。
+- 用户显式 revoke 后，自动发现不会复活该账号的 tombstone；其它账号不受影响。manifest 修订变化时下一次
+  读取会刷新未撤销 grant 的 `revision`，旧 revision 取票返回 409。
+- 凭据仍通过 `POST /v1/application-services/{appId}/{serviceId}/credential` 按条目 `revision` 申请，无额外
+  授权步骤。
 
 ## 4. 短期凭据
 
@@ -177,7 +198,7 @@ Content-Type: application/json
 ## 6. 声明变化、失效与修订
 
 - grant 只在 `definition_json` 与实例当前服务声明精确一致、manifestRevision 一致且实例启用时可用。
-- 声明 endpoint、resource、scopes、type 等变化后，旧 grant 立即从目录隐藏，新凭据签发失败，直到重新登录授权当前声明。
+- 声明 `type`、`protocol`、`endpoint`、`resource`、`scopes` 等变化后，旧 grant 立即从目录隐藏，新凭据签发失败，直到重新登录授权当前声明。
 - 不静默扩大 scope：客户端持有的旧 catalog 条目不能用于新声明；旧 ticket 只在自身 `exp` 前有效。
 - 应用实例停用由 OPS-051 实现，停用原子撤销该实例的授权码、应用会话及所有服务 grant；重新启用不恢复旧授权。实例缺失或停用时目录和取票 fail closed。
 
