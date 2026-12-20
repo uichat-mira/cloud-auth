@@ -233,6 +233,24 @@ export const changePasswordRequestSchema = z
   })
   .strict();
 
+/** One-time native-to-portal browser login handoff code. */
+export const browserHandoffCodeSchema = z
+  .string()
+  .regex(/^mbh_v1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
+
+export const browserHandoffExchangeRequestSchema = z
+  .object({
+    code: browserHandoffCodeSchema,
+  })
+  .strict();
+
+export const issuedBrowserHandoffSchema = z
+  .object({
+    code: browserHandoffCodeSchema,
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+
 export const cloudSessionSchema = z
   .object({
     account: accountIdentitySchema,
@@ -341,9 +359,18 @@ export const changePasswordRequestJsonSchema = z.toJSONSchema(
   },
 );
 
+export const browserHandoffExchangeRequestJsonSchema = z.toJSONSchema(
+  browserHandoffExchangeRequestSchema,
+  {
+    target: "draft-7",
+  },
+);
+
 export type AccountIdentity = z.infer<typeof accountIdentitySchema>;
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+export type BrowserHandoffExchangeRequest = z.infer<typeof browserHandoffExchangeRequestSchema>;
+export type IssuedBrowserHandoff = z.infer<typeof issuedBrowserHandoffSchema>;
 export type CloudSession = z.infer<typeof cloudSessionSchema>;
 export type IssuedCloudSession = z.infer<typeof issuedCloudSessionSchema>;
 export type DevicePlatform = z.infer<typeof devicePlatformSchema>;

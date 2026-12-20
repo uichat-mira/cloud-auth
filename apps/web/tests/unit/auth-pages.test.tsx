@@ -15,6 +15,7 @@ import { account, expiresAt, issuedSession } from "../helpers/auth-fixtures";
 function createClient(overrides: Partial<CloudAuthClient> = {}): CloudAuthClient {
   return {
     login: async () => issuedSession("token-1"),
+    exchangeBrowserHandoff: async () => issuedSession("token-1"),
     getSession: async () => ({ account, expiresAt }),
     hasBrowserSession: () => false,
     restoreBrowserSession: async () => {
@@ -144,6 +145,7 @@ describe("auth-backed route components", () => {
         loginCalls.push(request);
         return issuedSession("token-1");
       },
+      exchangeBrowserHandoff: async () => issuedSession("token-1"),
       getSession: async () => ({ account, expiresAt }),
       hasBrowserSession: () => false,
       restoreBrowserSession: async () => {
