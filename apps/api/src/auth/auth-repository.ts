@@ -57,6 +57,16 @@ export interface BrowserSessionWithAccount {
   account: AccountRecord;
 }
 
+export interface BrowserHandoffRecord {
+  id: string;
+  accountId: string;
+  passwordVersion: number;
+  secretHash: string;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt: string | null;
+}
+
 type AccountRow = {
   id: string;
   username: string;
@@ -557,6 +567,73 @@ export class AuthRepository {
             AND password_version = ?`,
       )
       .run(id, secretHash, csrfHash, now, now, expiresAt, absoluteExpiresAt, accountId, expectedPasswordVersion);
+    return result.changes === 1;
+  }
+
+  createBrowserHandoff(
+    id: string,
+    accountId: string,
+    expectedPasswordVersion: number,
+    secretHash: string,
+    now: string,
+    expiresAt: string,
+  ): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT INTO browser_login_handoffs (
+           id, account_id, password_version, secret_hash, created_at, expires_at, consumed_at
+         )
+         SELECT ?, id, password_version, ?, ?, ?, NULL
+           FROM accounts
+          WHERE id = ?
+            AND is_allowed = 1
+            AND disabled_at IS NULL
+            AND password_version = ?`,
+      )
+      .run(id, secretHash, now, expiresAt, accountId, expectedPasswordVersion);
+    return result.changes === 1;
+  }
+
+  findBrowserHandoff(id: string): BrowserHandoffRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, account_id, password_version, secret_hash, created_at, expires_at, consumed_at
+           FROM browser_login_handoffs
+          WHERE id = ?`,
+      )
+      .get(id) as
+      | {
+          id: string;
+          account_id: string;
+          password_version: number;
+          secret_hash: string;
+          created_at: string;
+          expires_at: string;
+          consumed_at: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      passwordVersion: row.password_version,
+      secretHash: row.secret_hash,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      consumedAt: row.consumed_at,
+    };
+  }
+
+  consumeBrowserHandoff(id: string, now: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE browser_login_handoffs
+            SET consumed_at = ?
+          WHERE id = ?
+            AND consumed_at IS NULL
+            AND expires_at > ?`,
+      )
+      .run(now, id, now);
     return result.changes === 1;
   }
 

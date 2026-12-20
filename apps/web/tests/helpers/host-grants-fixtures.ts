@@ -169,6 +169,7 @@ export function managementEntry(
 export function createFakeAuthClient(overrides: Partial<CloudAuthClient> = {}): CloudAuthClient {
   return {
     login: async () => issuedSession("token-1"),
+    exchangeBrowserHandoff: async () => issuedSession("token-1"),
     getSession: async () => ({ account, expiresAt }),
     hasBrowserSession: () => false,
     restoreBrowserSession: async () => {

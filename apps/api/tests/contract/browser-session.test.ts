@@ -23,6 +23,69 @@ describe("persistent browser identity", () => {
     }
   });
 
+  it("exchanges a single-use native handoff code for a browser identity session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mira-browser-handoff-"));
+    const context = createTestAuth(join(dir, "auth.sqlite"));
+    const app = buildApp({ db: context.db, authService: context.service });
+    const username = "HandoffUser";
+    const password = randomBytes(24).toString("base64url");
+    try {
+      await context.service.provisionAccount(username, password);
+      const native = await app.inject({
+        method: "POST",
+        url: "/v1/auth/login",
+        payload: { username: "HandoffUser", password },
+      });
+      expect(native.statusCode).toBe(200);
+      const nativeToken = native.json().sessionToken as string;
+
+      const host = "localhost:80";
+      const origin = "http://localhost:80";
+      const issue = () => app.inject({
+        method: "POST",
+        url: "/v1/auth/browser/handoff",
+        headers: { authorization: "Bearer " + nativeToken },
+      });
+      const exchange = (handoff: string, requestOrigin = origin) => app.inject({
+        method: "POST",
+        url: "/v1/auth/browser/handoff/exchange",
+        headers: { host, origin: requestOrigin },
+        payload: { code: handoff },
+      });
+      expect((await app.inject({ method: "POST", url: "/v1/auth/browser/handoff" })).statusCode).toBe(401);
+      const issued = await issue();
+      expect(issued.statusCode).toBe(200);
+      expect(issued.headers["cache-control"]).toBe("no-store");
+      const { code, expiresAt } = issued.json() as { code: string; expiresAt: string };
+      expect(code).toMatch(/^mbh_v1\./);
+      expect(Date.parse(expiresAt)).toBeGreaterThan(Date.now());
+      expect((await exchange(code, "https://other.invalid")).statusCode).toBe(403);
+
+      const exchanged = await exchange(code);
+      expect(exchanged.statusCode).toBe(200);
+      const portalToken = exchanged.json().sessionToken as string;
+      expect(portalToken).not.toBe(nativeToken);
+      expect(exchanged.cookies.find((cookie) => cookie.name === "mira_browser_session")?.httpOnly).toBe(true);
+      expect(exchanged.cookies.find((cookie) => cookie.name === "mira_browser_csrf")).toBeDefined();
+      const sessionCheck = await app.inject({
+        method: "GET",
+        url: "/v1/auth/session",
+        headers: { authorization: "Bearer " + portalToken },
+      });
+      expect(sessionCheck.statusCode).toBe(200);
+      expect((await exchange(code)).statusCode).toBe(401);
+
+      const secondCode = (await issue()).json().code as string;
+      context.db.prepare("UPDATE browser_login_handoffs SET expires_at = ?")
+        .run(new Date(Date.now() - 1_000).toISOString());
+      expect((await exchange(secondCode)).statusCode).toBe(401);
+    } finally {
+      await app.close();
+      context.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("slides idle expiry and both cookies on Portal renewal, preserves the bearer, and enforces the absolute cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mira-browser-renew-"));
     const context = createTestAuth(join(dir, "auth.sqlite"));
