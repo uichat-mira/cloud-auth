@@ -1,6 +1,8 @@
 import {
+  browserHandoffExchangeRequestJsonSchema,
   changePasswordRequestJsonSchema,
   loginRequestJsonSchema,
+  type BrowserHandoffExchangeRequest,
   type ChangePasswordRequest,
   type LoginRequest,
 } from "@uichat-mira/cloud-auth-contracts";
@@ -56,6 +58,36 @@ export function registerAuthRoutes(app: FastifyInstance, authService: AuthServic
       return sendAuthError(reply, error);
     }
   });
+
+  app.post("/v1/auth/browser/handoff", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    try {
+      return reply.code(200).send(authService.createBrowserHandoff(readBearerToken(request)));
+    } catch (error) {
+      return sendAuthError(reply, error);
+    }
+  });
+
+  app.post<{ Body: BrowserHandoffExchangeRequest }>(
+    "/v1/auth/browser/handoff/exchange",
+    {
+      schema: { body: browserHandoffExchangeRequestJsonSchema },
+    },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      try {
+        requireSameOrigin(request);
+        const browser = authService.exchangeBrowserHandoff(request.body.code);
+        const issued = authService.issueSessionForBrowser(browser);
+        const previous = readBrowserSessionToken(request);
+        if (previous) authService.revokeBrowserSession(previous, "replaced");
+        writeBrowserCookies(request, reply, browser, browser.csrfToken);
+        return reply.code(200).send(issued);
+      } catch (error) {
+        return sendAuthError(reply, error);
+      }
+    },
+  );
 
   app.post("/v1/auth/browser/session", async (request, reply) => {
     reply.header("cache-control", "no-store");
