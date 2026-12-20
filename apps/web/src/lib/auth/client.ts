@@ -21,6 +21,7 @@ import {
 
 export interface CloudAuthClient {
   login(request: LoginRequest): Promise<IssuedCloudSession>;
+  exchangeBrowserHandoff(code: string): Promise<IssuedCloudSession>;
   getSession(sessionToken: string): Promise<CloudSession>;
   hasBrowserSession(): boolean;
   restoreBrowserSession(sessionToken?: string): Promise<IssuedCloudSession>;
@@ -57,6 +58,22 @@ export function createCloudAuthClient(options: CreateCloudAuthClientOptions = {}
           "content-type": "application/json",
         },
         body: JSON.stringify(request),
+      },
+      issuedCloudSessionSchema,
+    );
+  }
+
+  function exchangeBrowserHandoff(code: string): Promise<IssuedCloudSession> {
+    return transport.json(
+      "/v1/auth/browser/handoff/exchange",
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ code }),
       },
       issuedCloudSessionSchema,
     );
@@ -125,6 +142,7 @@ export function createCloudAuthClient(options: CreateCloudAuthClientOptions = {}
 
   return {
     login,
+    exchangeBrowserHandoff,
     getSession,
     hasBrowserSession,
     restoreBrowserSession,

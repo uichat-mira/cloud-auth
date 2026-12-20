@@ -2,6 +2,7 @@ import type {
   AccountIdentity,
   CloudSession,
   DeviceLoginContext,
+  IssuedBrowserHandoff,
   IssuedCloudSession,
 } from "@uichat-mira/cloud-auth-contracts";
 import type { AuthRepository, AccountRecord } from "./auth-repository.js";
@@ -21,8 +22,14 @@ import {
   verifyBrowserCsrfToken,
   verifyBrowserSessionSecret,
 } from "../security/browser-session-token.js";
+import {
+  issueBrowserHandoffCode,
+  parseBrowserHandoffCode,
+  verifyBrowserHandoffSecret,
+} from "../security/browser-handoff-token.js";
 
 const DEFAULT_BROWSER_SESSION_MAX_TTL_SECONDS = 90 * 24 * 60 * 60;
+const BROWSER_HANDOFF_TTL_MS = 120_000;
 
 export type AuthErrorCode =
   | "AUTH_INVALID_CREDENTIALS"
@@ -241,6 +248,65 @@ export class AuthService {
       account: publicAccount(account),
       expiresAt,
     };
+  }
+
+  /**
+   * Mint a short-lived single-use code that lets the already authenticated
+   * native app open the first-party account portal in a browser without asking
+   * for the password again. The code is exchangeable only once and only into a
+   * browser identity session; it never exposes the Cloud Session itself.
+   */
+  createBrowserHandoff(token: string): IssuedBrowserHandoff {
+    const authenticated = this.requireSession(token);
+    const issued = issueBrowserHandoffCode();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + BROWSER_HANDOFF_TTL_MS).toISOString();
+    const created = this.repository.createBrowserHandoff(
+      issued.id,
+      authenticated.account.id,
+      authenticated.account.passwordVersion,
+      issued.secretHash,
+      now.toISOString(),
+      expiresAt,
+    );
+    if (!created) throw reauthRequired();
+    return { code: issued.code, expiresAt };
+  }
+
+  /**
+   * Consume a native handoff code and establish the same browser identity
+   * session that password login creates. Missing, expired, reusable or
+   * tampered codes share one reauthentication failure.
+   */
+  exchangeBrowserHandoff(code: string): IssuedBrowserSession {
+    const parsed = parseBrowserHandoffCode(code);
+    if (!parsed) throw reauthRequired();
+    const handoff = this.repository.findBrowserHandoff(parsed.id);
+    if (
+      !handoff ||
+      handoff.consumedAt !== null ||
+      Date.parse(handoff.expiresAt) <= Date.now() ||
+      !verifyBrowserHandoffSecret(parsed.secret, handoff.secretHash)
+    ) {
+      throw reauthRequired();
+    }
+    const account = this.repository.findAccountById(handoff.accountId);
+    if (
+      !account ||
+      !account.isAllowed ||
+      account.disabledAt ||
+      account.passwordVersion !== handoff.passwordVersion
+    ) {
+      throw reauthRequired();
+    }
+    if (!this.repository.consumeBrowserHandoff(handoff.id, new Date().toISOString())) {
+      throw reauthRequired();
+    }
+    return this.createBrowserSession({
+      id: account.id,
+      username: account.username,
+      passwordVersion: account.passwordVersion,
+    });
   }
 
   /**

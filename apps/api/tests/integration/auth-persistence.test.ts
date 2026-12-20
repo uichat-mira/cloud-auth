@@ -69,11 +69,11 @@ describe("auth persistence", () => {
     const databasePath = join(dir, "auth.sqlite");
 
     const first = createTestAuth(databasePath);
-    expect(first.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 18 });
+    expect(first.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 19 });
     first.db.close();
 
     const second = createTestAuth(databasePath);
-    expect(second.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 18 });
+    expect(second.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 19 });
     second.db.close();
   });
 });

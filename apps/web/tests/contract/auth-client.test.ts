@@ -73,6 +73,25 @@ describe("Cloud Auth client contract", () => {
     });
   });
 
+  it("exchanges a native handoff code for an issued portal session", async () => {
+    const requests: RecordedRequest[] = [];
+    const client = clientReturning(jsonResponse(issued), requests);
+    const code = "mbh_v1.aaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    const result: IssuedCloudSession = await client.exchangeBrowserHandoff(code);
+
+    expect(result).toEqual(issued);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe("/v1/auth/browser/handoff/exchange");
+    expect(requests[0]?.init?.method).toBe("POST");
+    expect(requests[0]?.init?.credentials).toBe("include");
+    expect(requests[0]?.init?.headers).toMatchObject({
+      accept: "application/json",
+      "content-type": "application/json",
+    });
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ code });
+  });
+
   it("restores and renews through bearer sessions using canonical responses", async () => {
     const requests: RecordedRequest[] = [];
     const client = clientReturning(jsonResponse(restored), requests);

@@ -20,6 +20,7 @@ function cloudSession(): CloudSession {
 function createClient(overrides: Partial<CloudAuthClient> = {}): CloudAuthClient {
   return {
     login: async () => issuedSession("token-1"),
+    exchangeBrowserHandoff: async () => issuedSession("token-1"),
     getSession: async () => cloudSession(),
     hasBrowserSession: () => false,
     restoreBrowserSession: async () => {
