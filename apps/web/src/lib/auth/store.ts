@@ -6,7 +6,7 @@ import type { SessionStorageAdapter } from "./session-storage";
 
 export type AuthStatus = "idle" | "restoring" | "authenticated" | "unauthenticated" | "unavailable";
 
-export type AuthOperation = "login" | "restore" | "renew" | "changePassword" | "logout";
+export type AuthOperation = "login" | "handoff" | "restore" | "renew" | "changePassword" | "logout";
 
 export type AuthNotice = "login_succeeded" | "session_renewed" | "password_changed";
 
@@ -18,6 +18,7 @@ export interface AuthStoreState {
   notice: AuthNotice | null;
   pending: AuthOperation | null;
   login(username: string, password: string): Promise<void>;
+  handoff(code: string): Promise<void>;
   restore(): Promise<void>;
   renew(): Promise<void>;
   maintainBrowserSession(): Promise<void>;
@@ -71,6 +72,33 @@ export function createAuthStore({ client, storage }: AuthStoreDependencies): Aut
           failure,
           pending: null,
         }));
+      }
+    },
+
+    async handoff(code) {
+      if (get().pending !== null) return;
+      restoreGeneration += 1;
+      set({
+        status: get().status === "authenticated" ? "authenticated" : "restoring",
+        pending: "handoff",
+        failure: null,
+        notice: null,
+      });
+
+      try {
+        const issued = await client.exchangeBrowserHandoff(code);
+        lastBrowserAttempt = Date.now();
+        applySession(set, storage, issued.sessionToken, issued, "login_succeeded");
+      } catch (error) {
+        const failure = toAuthFailure(error);
+        set({
+          status: "unauthenticated",
+          account: null,
+          expiresAt: null,
+          failure,
+          notice: null,
+          pending: null,
+        });
       }
     },
 

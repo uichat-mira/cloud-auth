@@ -29,8 +29,13 @@ export function AuthProvider({ children, store }: { children: ReactNode; store?:
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    const handoffCode = takeBrowserHandoffCode();
+    if (handoffCode) {
+      void activeStore.getState().handoff(handoffCode);
+      return;
+    }
     void restore();
-  }, [restore]);
+  }, [activeStore, restore]);
 
   useEffect(() => {
     if (status !== "authenticated") return;
@@ -80,6 +85,20 @@ export function AuthProvider({ children, store }: { children: ReactNode; store?:
   }, [activeStore, status, expiresAt]);
 
   return <AuthStoreContext.Provider value={activeStore}>{children}</AuthStoreContext.Provider>;
+}
+
+/**
+ * Reads the single-use native handoff code from `/account?handoff=…` and
+ * removes it from the address bar/history before exchanging it.
+ */
+function takeBrowserHandoffCode(): string | null {
+  if (typeof window === "undefined") return null;
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("handoff");
+  if (!code) return null;
+  url.searchParams.delete("handoff");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  return code;
 }
 
 export function useAuthSession(): AuthStoreState {
