@@ -1,6 +1,6 @@
 # Mira ID 开放平台开发指南（V1 预览）
 
-> 本指南描述已实现的 dev V1 接入合同。规范唯一来源：[应用接入协议 V1](open-platform-protocol-v1.md)。旧开放应用 V0 已在 dev 退役，不提供兼容层；本指南不代表生产已发布。
+> 本指南描述已实现的 dev V1 接入合同。规范唯一来源：[应用接入协议 V1](open-platform-protocol-v1.md)。旧开放应用 V0 已在 dev 退役，不提供兼容层；本指南不代表生产已发布。应用（含 Shiyan）统一按本指南接入，不在 cloud-auth 写死专属 audience；Portal 条目与 Relay 传输层边界见 [服务接入与传输边界](open-platform-service-boundaries.md)。
 
 ## 你可以做什么
 

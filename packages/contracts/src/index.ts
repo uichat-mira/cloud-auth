@@ -51,13 +51,11 @@ export type {
 export {
   CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
   GUANLAN_READ_SCOPE,
   GUANLAN_WRITE_SCOPE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   WHOYOU_MAIL_SEND_SCOPE,
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_READ_SCOPE,
@@ -82,7 +80,6 @@ export {
   serviceCredentialPublicJwkSchema,
   serviceCredentialRequestSchema,
   serviceCredentialScopeSchema,
-  shiyanServiceCredentialClaimsSchema,
   whoYouConfirmationSchema,
   whoYouDraftConfirmationSchema,
   whoYouIdentityConfirmationSchema,
@@ -114,7 +111,6 @@ export type {
   ServiceCredentialPublicJwk,
   ServiceCredentialRequest,
   ServiceCredentialScope,
-  ShiyanServiceCredentialClaims,
   WhoYouDraftConfirmation,
   WhoYouIdentityConfirmation,
   WhoYouConfirmation,
@@ -383,10 +379,6 @@ export type DeviceErrorEnvelope = z.infer<typeof deviceErrorEnvelopeSchema>;
 export type PublicAuthErrorCode = z.infer<typeof publicAuthErrorCodeSchema>;
 export type AuthErrorEnvelope = z.infer<typeof authErrorEnvelopeSchema>;
 
-export * from "./service-registry.js";
-export { registeredServiceClaimsSchema } from "./service-credential.js";
-
-export * from "./trusted-application.js";
 export * from "./application-instance.js";
 export * from "./application-service.js";
 

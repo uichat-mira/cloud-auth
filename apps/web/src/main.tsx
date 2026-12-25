@@ -18,10 +18,22 @@ if (!rootElement) {
   throw new Error("Missing #root element");
 }
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <AppProviders>
-      <App />
-    </AppProviders>
-  </StrictMode>,
-);
+async function bootstrap(root: HTMLElement) {
+  // Dev-only mock data layer (`?mock=1`). `import.meta.env.DEV` is statically
+  // replaced with `false` in production builds, removing this whole branch and
+  // the dynamic chunk from the production bundle.
+  if (import.meta.env.DEV) {
+    const { installDevMocks } = await import("@/mocks");
+    installDevMocks();
+  }
+
+  createRoot(root).render(
+    <StrictMode>
+      <AppProviders>
+        <App />
+      </AppProviders>
+    </StrictMode>,
+  );
+}
+
+void bootstrap(rootElement);

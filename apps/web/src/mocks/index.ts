@@ -1,0 +1,1 @@
+export { installDevMocks } from "./install";

@@ -2,6 +2,7 @@ import applicationOAuth from "../../../../../docs/application-oauth-v1.md?raw";
 import developerGuide from "../../../../../docs/open-platform-developer-guide.md?raw";
 import protocolV1 from "../../../../../docs/open-platform-protocol-v1.md?raw";
 import serviceCredentials from "../../../../../docs/open-platform-service-credentials-v1.md?raw";
+import serviceBoundaries from "../../../../../docs/open-platform-service-boundaries.md?raw";
 import deployment from "../../../../../docs/deployment.md?raw";
 import nonprodEnvironment from "../../../../../docs/engineering/gln-013-nonprod-environment.md?raw";
 import nonprodRunbook from "../../../../../docs/engineering/gln-013-nonprod-runbook.md?raw";
@@ -46,6 +47,13 @@ export const docs: DocEntry[] = [
     navLabel: "实例级服务凭据",
     sourcePath: "docs/open-platform-service-credentials-v1.md",
     body: serviceCredentials,
+  },
+  {
+    id: "open-platform-service-boundaries",
+    group: "开放平台",
+    navLabel: "接入边界说明",
+    sourcePath: "docs/open-platform-service-boundaries.md",
+    body: serviceBoundaries,
   },
   {
     id: "deployment",

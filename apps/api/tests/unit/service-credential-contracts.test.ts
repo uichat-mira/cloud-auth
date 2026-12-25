@@ -1,32 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
+  GUANLAN_READ_SCOPE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   WHOYOU_MAIL_SEND_SCOPE,
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_READ_SCOPE,
   relayServiceCredentialClaimsSchema,
   relayTicketContextSchema,
+  serviceCredentialAudienceSchema,
   serviceCredentialClaimsSchema,
   serviceCredentialJwtHeaderSchema,
-  shiyanServiceCredentialClaimsSchema,
+  serviceCredentialRequestSchema,
+  serviceCredentialScopeSchema,
   whoYouConfirmationSchema,
-  whoYouUserConfirmationSchema,
   whoYouServiceCredentialClaimsSchema,
+  whoYouUserConfirmationSchema,
 } from "@uichat-mira/cloud-auth-contracts";
 
 const temporal = { iat: 1_790_000_000, nbf: 1_790_000_000, exp: 1_790_000_300 };
 
-const shiyanClaims = {
+// Legacy literal-only fixture: proves the retired named audience stays rejected.
+const retiredShiyanClaims = {
   iss: SERVICE_CREDENTIAL_ISSUER,
   sub: "account-0001",
   device_id: "device-0001",
-  aud: CLOUD_SHIYAN_AUDIENCE,
-  scope: [SHIYAN_AUTHENTICATE_SCOPE],
+  aud: "mira:cloud-shiyan",
+  scope: ["shiyan:authenticate"],
   ...temporal,
 };
 
@@ -40,30 +43,57 @@ const relayClaims = {
   ...temporal,
 };
 
+const guanlanClaims = {
+  iss: SERVICE_CREDENTIAL_ISSUER,
+  sub: "account-0001",
+  device_id: "device-0001",
+  aud: CLOUD_GUANLAN_AUDIENCE,
+  scope: [GUANLAN_READ_SCOPE],
+  consumer_id: "account-0001",
+  ...temporal,
+};
+
 describe("service credential shared contract", () => {
   it("pins the stable audience, issuer and scope literals", () => {
     expect(SERVICE_CREDENTIAL_ISSUER).toBe("mira:cloud-auth");
-    expect(CLOUD_SHIYAN_AUDIENCE).toBe("mira:cloud-shiyan");
     expect(CLOUD_RELAY_TRANSPORT_AUDIENCE).toBe("mira:cloud-relay-transport");
-    expect(SHIYAN_AUTHENTICATE_SCOPE).toBe("shiyan:authenticate");
+    expect(CLOUD_GUANLAN_AUDIENCE).toBe("mira:cloud-guanlan");
     expect(RELAY_TRANSPORT_SCOPE).toBe("relay:transport");
+    expect(GUANLAN_READ_SCOPE).toBe("guanlan.read");
   });
 
   it("accepts only the canonical claims shape per audience", () => {
-    expect(serviceCredentialClaimsSchema.parse(shiyanClaims)).toEqual(shiyanClaims);
     expect(serviceCredentialClaimsSchema.parse(relayClaims)).toEqual(relayClaims);
-    expect(shiyanServiceCredentialClaimsSchema.parse(shiyanClaims)).toEqual(shiyanClaims);
+    expect(serviceCredentialClaimsSchema.parse(guanlanClaims)).toEqual(guanlanClaims);
     expect(relayServiceCredentialClaimsSchema.parse(relayClaims)).toEqual(relayClaims);
+  });
+
+  it("rejects the retired Shiyan named audience and scope contract", () => {
+    expect(serviceCredentialAudienceSchema.safeParse("mira:cloud-shiyan").success).toBe(false);
+    expect(serviceCredentialScopeSchema.safeParse("shiyan:authenticate").success).toBe(false);
+    expect(serviceCredentialRequestSchema.safeParse({ audience: "mira:cloud-shiyan" }).success).toBe(
+      false,
+    );
+    expect(
+      serviceCredentialRequestSchema.safeParse({
+        audience: "mira:cloud-shiyan",
+        scope: ["shiyan:authenticate"],
+      }).success,
+    ).toBe(false);
+    expect(serviceCredentialClaimsSchema.safeParse(retiredShiyanClaims).success).toBe(false);
+    expect(relayServiceCredentialClaimsSchema.safeParse(retiredShiyanClaims).success).toBe(false);
+    expect(whoYouServiceCredentialClaimsSchema.safeParse(retiredShiyanClaims).success).toBe(false);
   });
 
   it("rejects cross-audience scope and context combinations", () => {
     for (const payload of [
-      { ...shiyanClaims, scope: [RELAY_TRANSPORT_SCOPE] },
-      { ...shiyanClaims, scope: [] },
-      { ...shiyanClaims, scope: [SHIYAN_AUTHENTICATE_SCOPE, RELAY_TRANSPORT_SCOPE] },
-      { ...shiyanClaims, relay: { room: "room-7f3a", role: "client" } },
+      { ...guanlanClaims, scope: [RELAY_TRANSPORT_SCOPE] },
+      { ...guanlanClaims, scope: [] },
+      { ...guanlanClaims, scope: [GUANLAN_READ_SCOPE, RELAY_TRANSPORT_SCOPE] },
+      { ...guanlanClaims, relay: { room: "room-7f3a", role: "client" } },
       { ...relayClaims, relay: undefined },
-      { ...relayClaims, scope: [SHIYAN_AUTHENTICATE_SCOPE] },
+      { ...relayClaims, scope: [GUANLAN_READ_SCOPE] },
+      { ...relayClaims, scope: ["shiyan:authenticate"] },
       { ...relayClaims, relay: { room: "room-7f3a", role: "owner" } },
       { ...relayClaims, relay: { room: "room 7f3a", role: "client" } },
       { ...relayClaims, remote: { terminal: true } },
@@ -74,18 +104,20 @@ describe("service credential shared contract", () => {
   });
 
   it("rejects missing identity and invalid temporal claims", () => {
-    for (const payload of [
-      { ...shiyanClaims, iss: "" },
-      { ...shiyanClaims, sub: "" },
-      { ...shiyanClaims, device_id: "" },
-      { ...shiyanClaims, iat: undefined },
-      { ...shiyanClaims, nbf: undefined },
-      { ...shiyanClaims, exp: undefined },
-      { ...shiyanClaims, iat: 1.5 },
-      { ...shiyanClaims, exp: temporal.iat },
-      { ...shiyanClaims, nbf: temporal.iat - 1 },
-    ]) {
-      expect(serviceCredentialClaimsSchema.safeParse(payload).success).toBe(false);
+    for (const base of [relayClaims, guanlanClaims]) {
+      for (const payload of [
+        { ...base, iss: "" },
+        { ...base, sub: "" },
+        { ...base, device_id: "" },
+        { ...base, iat: undefined },
+        { ...base, nbf: undefined },
+        { ...base, exp: undefined },
+        { ...base, iat: 1.5 },
+        { ...base, exp: temporal.iat },
+        { ...base, nbf: temporal.iat - 1 },
+      ]) {
+        expect(serviceCredentialClaimsSchema.safeParse(payload).success).toBe(false);
+      }
     }
   });
 
@@ -313,15 +345,23 @@ describe("Who You service credential contract", () => {
   });
 
   it("keeps Who You credentials non-interchangeable with other audiences", () => {
+    for (const aud of [CLOUD_RELAY_TRANSPORT_AUDIENCE, CLOUD_GUANLAN_AUDIENCE, "mira:cloud-shiyan"]) {
+      expect(
+        whoYouServiceCredentialClaimsSchema.safeParse({
+          ...whoYouReadClaims,
+          aud,
+        }).success,
+      ).toBe(false);
+    }
     expect(
-      whoYouServiceCredentialClaimsSchema.safeParse({
+      serviceCredentialClaimsSchema.safeParse({
         ...whoYouReadClaims,
-        aud: CLOUD_SHIYAN_AUDIENCE,
+        aud: CLOUD_RELAY_TRANSPORT_AUDIENCE,
       }).success,
     ).toBe(false);
     expect(
       serviceCredentialClaimsSchema.safeParse({
-        ...shiyanClaims,
+        ...retiredShiyanClaims,
         consumer_id: "account-0001",
       }).success,
     ).toBe(false);

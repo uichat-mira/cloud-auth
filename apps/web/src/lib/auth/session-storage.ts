@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-const DEFAULT_STORAGE_KEY = "mira.cloud-auth.session.v1";
+/** Persisted-session key; shared with the dev mock layer so both stay in sync. */
+export const DEFAULT_STORAGE_KEY = "mira.cloud-auth.session.v1";
 
 const persistedSessionSchema = z
   .object({

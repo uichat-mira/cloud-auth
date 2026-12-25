@@ -4,7 +4,7 @@
 - 状态：OPS-050/051/052 已实现 dev 实例登记、应用 OAuth、目录与短票；Who You/Mobile 已迁移 dev，旧开放应用 V0 入口退役。生产部署与 OPS-053 联验另行判断。
 - 适用：独立部署的应用实例，以及 Mira ID 账号、已登记终端与这些应用之间的身份和授权关系。
 - 开发者接入路径见 [开放平台开发指南](open-platform-developer-guide.md)。协议语义以本文为准。
-- [V0 服务登记](service-registry-v0.md) 已是历史合同；[OAuth V0](oauth-authorization-v0.md)、[服务凭据 V0](service-credentials-v0.md) 中原生及独立第一方服务合同仍适用。不要把 dev 示例当作线上部署证明。
+- [V0 服务登记](service-registry-v0.md) 已是历史合同；[OAuth V0](oauth-authorization-v0.md) 中原生 OAuth 合同、[服务凭据 V0](service-credentials-v0.md) 中 Relay 传输票据与 Guanlan 独立合同仍适用（Shiyan 命名受众签发已退役，Who You 命名受众此前已退役）。不要把 dev 示例当作线上部署证明。应用（含 Shiyan）与传输边界的完整对照见 [服务接入与传输边界](open-platform-service-boundaries.md)。
 
 ## 1. 产品决策（已确认）
 
@@ -16,7 +16,7 @@
 6. MCP 是现阶段重点接入的第一种服务类型，不是开放平台的定义。子应用提供完整、符合最新稳定官方规范的标准 MCP 服务，Mira 终端使用标准 MCP Client。开放平台包含 MCP，不定义 Mira 版 MCP，不裁剪或修改协议，不要求私有 MCP 字段或协商。应用可声明多个服务、不同类型与协议；其他服务类型保留扩展空间，暂不设计。Mira ID 负责身份、声明、授权与发现，不承担各类服务的业务逻辑。
 7. Mira 外层应用服务声明可表达终端适用范围、能力分组、标准工具引用及非授权性质的治理提示，不是 MCP 私有协议字段。工具引用的规范身份为 `(APP_ID, serviceId, MCP tool name)`；声明只引用标准 `tools/list` 中真实存在的工具，不复制 Tool Schema。风险治理采用多维 `riskHints`，不定义 R0–R4 等单轴等级；`selectionWeightHint` 仅在已合法进入候选集的工具/能力之间提供相对排序建议。所有提示均不得授予权限、降低客户端既有安全门槛或强制 Agent 调用。
 
-上述决策改变 OPS-049 管理员登记模式及 OPS-050 原方案的目标边界。V1 由当前 OPS-050/051/052、OPS-048、MOB-105/107 与 AGT-073 等工作项按破坏性切换实施：不承诺 V0 双读、双写、alias、旧协议 fallback 或长期兼容层。V0 文档仍描述切换前的实际运行事实；消费者完成迁移后，旧入口应删除并留下负向验证。Local/Direct/Tailscale、Host Grant、Relay 及各应用业务授权边界不变。
+上述决策改变 OPS-049 管理员登记模式及 OPS-050 原方案的目标边界。V1 由当前 OPS-050/051/052、OPS-048、MOB-105/107 与 AGT-073 等工作项按破坏性切换实施：不承诺 V0 双读、双写、alias、旧协议 fallback 或长期兼容层。V0 文档仍描述切换前的实际运行事实；消费者完成迁移后，旧入口应删除并留下负向验证。Local/Direct/Tailscale、Host Grant、底层 Relay 传输协议及各应用业务授权边界不变（此处的 Relay 特指 `relay:transport` 传输准入票据与房间归属，不是 Portal 中写死的「Hosted Relay」服务条目；Shiyan 等业务应用不再保留命名受众特权，统一按本文接入，详见 [服务接入与传输边界](open-platform-service-boundaries.md)）。
 
 ## 2. 角色与身份
 

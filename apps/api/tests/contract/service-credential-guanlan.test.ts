@@ -2,7 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CLOUD_GUANLAN_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
+  CLOUD_RELAY_TRANSPORT_AUDIENCE,
   GUANLAN_READ_SCOPE,
   GUANLAN_WRITE_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
@@ -20,7 +20,6 @@ import {
   provisionedSession,
   relayVerifier,
   setGuanlanRegistrationStatus,
-  shiyanVerifier,
 } from "../helpers/service-credential.js";
 
 afterEach(disposeIsolatedServiceCredentialContexts);
@@ -227,22 +226,50 @@ describe("Guanlan credential issuance", () => {
         await issue(context, session.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE })
       ).json(),
     );
-    expect(() => verifyServiceCredential(guanlan.token, shiyanVerifier(context))).toThrow(
-      /audience/,
-    );
     expect(() => verifyServiceCredential(guanlan.token, relayVerifier(context))).toThrow(
       /audience/,
     );
 
-    const shiyan = issuedServiceCredentialSchema.parse(
-      (
-        await issue(context, session.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE })
-      ).json(),
-    );
-    expect(shiyan.token).not.toBe(guanlan.token);
-    expect(() => verifyServiceCredential(shiyan.token, guanlanVerifier(context))).toThrow(
+    const host = context.hostService.register(session.sessionToken);
+    const relayResponse = await issue(context, session.sessionToken, {
+      audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+      relay: { room: host.relayRoom, role: "host" },
+    });
+    expect(relayResponse.statusCode).toBe(200);
+    const relayTicket = issuedServiceCredentialSchema.parse(relayResponse.json());
+    expect(relayTicket.token).not.toBe(guanlan.token);
+    expect(
+      verifyServiceCredential(relayTicket.token, {
+        ...relayVerifier(context),
+        expectedRelay: { room: host.relayRoom, role: "host" },
+      }).claims.aud,
+    ).toBe(CLOUD_RELAY_TRANSPORT_AUDIENCE);
+    expect(() => verifyServiceCredential(relayTicket.token, guanlanVerifier(context))).toThrow(
       /audience/,
     );
+
+    context.db.close();
+    await context.app.close();
+  });
+
+  it("rejects retired Shiyan audience requests even when Guanlan is ready", async () => {
+    const context = createContext();
+    const session = await provisionedSession(context);
+    setGuanlanRegistrationStatus(context.db, session.account.id, "delivered");
+
+    for (const body of [
+      { audience: "mira:cloud-shiyan" },
+      { audience: "mira:cloud-shiyan", scopes: [GUANLAN_READ_SCOPE] },
+      { audience: "mira:cloud-shiyan", scope: ["shiyan:authenticate"] },
+    ]) {
+      const response = await issue(context, session.sessionToken, body);
+      expect(response.statusCode).toBe(400);
+      expect(serviceCredentialErrorEnvelopeSchema.parse(response.json()).error.code).toBe(
+        "SERVICE_CREDENTIAL_INVALID_REQUEST",
+      );
+      expect(response.json()).not.toHaveProperty("token");
+      expect(response.body).not.toContain("token");
+    }
 
     context.db.close();
     await context.app.close();

@@ -1,21 +1,19 @@
 import { Link } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
 import { Section, SectionHead } from "@/components/ui/section";
 
 type MiraServiceEntry = {
   name: string;
   description: string;
   detail: string;
-  href?: string;
+  href: string;
 };
 
 /**
- * Mira's own service entry points. These are capabilities this console can link
- * to — not account authorizations. Anything the account has actually been
- * granted is served by `InstanceServices` from `/v1/application-services`, and
- * nothing here may stand in for one. The console must not know a specific
- * third-party application (Who You, a future MCP server) in advance: a service
- * appears under 关联服务 only because the authorization catalog returned it.
+ * Mira's own Portal capabilities with a real destination in this console — never
+ * account authorizations, and never unconnected placeholder entries. Applications
+ * such as Shiyan (and any other ecosystem service) integrate through the open
+ * platform and appear under 「已授权应用服务」 from `/v1/application-services`,
+ * never from a hardcoded list here.
  */
 const entries: readonly MiraServiceEntry[] = [
   {
@@ -29,16 +27,6 @@ const entries: readonly MiraServiceEntry[] = [
     description: "广州服务器 · Desktop Commander",
     detail: "查看运行状态，管理单次启停与资源策略。",
     href: "/account/services/dc",
-  },
-  {
-    name: "Cloud Shiyan",
-    description: "云端服务授权尚未接入。",
-    detail: "登录 Mira 账号不会授予 Shiyan 业务权限。",
-  },
-  {
-    name: "Hosted Relay",
-    description: "托管服务凭据尚未接入。",
-    detail: "本地、直连与 Tailscale 路径仍然不依赖此账号。",
   },
 ];
 
@@ -59,13 +47,9 @@ export function MiraServices() {
           <li key={entry.name} className="cloud-service-row">
             <div className="cloud-service-row-head">
               <span className="cloud-service-name">{entry.name}</span>
-              {entry.href ? (
-                <Link className="console-section-link" to={entry.href}>
-                  进入 {entry.name}
-                </Link>
-              ) : (
-                <Badge tone="neutral">尚未接入</Badge>
-              )}
+              <Link className="console-section-link" to={entry.href}>
+                进入 {entry.name}
+              </Link>
             </div>
             <p className="cloud-service-description">{entry.description}</p>
             <p className="cloud-service-detail">{entry.detail}</p>

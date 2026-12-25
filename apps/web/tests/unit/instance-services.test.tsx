@@ -22,13 +22,19 @@ const entry = (
   ...overrides,
 });
 
+function cardFor(panel: HTMLElement, appId: string): HTMLElement {
+  const card = panel.querySelector<HTMLElement>(`[data-app-id="${appId}"]`);
+  if (!card) throw new Error(`Expected application card ${appId}`);
+  return card;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("instance service authorizations", () => {
-  it("groups services by APP_ID and revokes one exact service without removing the application", async () => {
+  it("shows summary cards and revokes one exact service inside the detail dialog", async () => {
     const aMail = entry("app-fixture-a", "https://a.example");
     const aArchive = entry("app-fixture-a", "https://a.example", {
       serviceId: "archive",
@@ -39,7 +45,7 @@ describe("instance service authorizations", () => {
     });
     const bMail = entry("app-fixture-b", "https://b.example");
     let services = [aMail, aArchive, bMail];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, "confirm");
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST" && url.endsWith("/revoke")) {
         expect(url).toBe("/v1/application-services/app-fixture-a/mail/revoke");
@@ -56,23 +62,43 @@ describe("instance service authorizations", () => {
 
     mountPortal({ path: "/account/services", session: storedSession });
     const panel = await screen.findByRole("region", { name: "已授权应用服务" });
-    const appA = await within(panel).findByRole("region", {
-      name: "应用授权 邮件应用 app-fixture-a",
+    await waitFor(() =>
+      expect(panel.querySelector('[data-app-id="app-fixture-a"]')).not.toBeNull(),
+    );
+    const cardA = cardFor(panel as HTMLElement, "app-fixture-a");
+    const cardB = cardFor(panel as HTMLElement, "app-fixture-b");
+
+    // Cards render summary only: no scopes or revoke actions inline.
+    expect(within(cardA).getByText("2 个已授权服务")).toBeInTheDocument();
+    expect(within(cardA).queryByText(/授权范围/)).not.toBeInTheDocument();
+    expect(within(cardA).queryByRole("button", { name: "撤销服务" })).not.toBeInTheDocument();
+    expect(within(cardA).queryByRole("button", { name: "解除应用授权" })).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(cardA).getByRole("button", {
+        name: "查看详情：邮件应用（app-fixture-a）",
+      }),
+    );
+    const detailDialog = await screen.findByRole("dialog", { name: "邮件应用" });
+    expect(within(detailDialog).getByText("邮件服务")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("归档服务")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("授权范围：mail.read")).toBeInTheDocument();
+
+    fireEvent.click(within(detailDialog).getAllByRole("button", { name: "撤销服务" })[0]!);
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: "撤销“邮件服务”服务授权？",
     });
-    const appB = await within(panel).findByRole("region", {
-      name: "应用授权 邮件应用 app-fixture-b",
-    });
+    expect(within(detailDialog).getByText("邮件服务")).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "确认撤销" }));
 
-    expect(within(appA).getByText("邮件服务")).toBeInTheDocument();
-    expect(within(appA).getByText("归档服务")).toBeInTheDocument();
-    expect(within(appA).getAllByRole("button", { name: "解除应用授权" })).toHaveLength(1);
-    expect(within(appB).getAllByRole("button", { name: "解除应用授权" })).toHaveLength(1);
-
-    fireEvent.click(within(appA).getAllByRole("button", { name: "撤销服务" })[0]!);
-
-    await waitFor(() => expect(within(appA).queryByText("邮件服务")).not.toBeInTheDocument());
-    expect(within(appA).getByText("归档服务")).toBeInTheDocument();
-    expect(within(appB).getByText("邮件服务")).toBeInTheDocument();
+    // Detail dialog refreshes in place; revoking one service keeps the app card.
+    await waitFor(() =>
+      expect(within(detailDialog).queryByText("邮件服务")).not.toBeInTheDocument(),
+    );
+    expect(within(detailDialog).getByText("归档服务")).toBeInTheDocument();
+    expect(cardFor(panel as HTMLElement, "app-fixture-a")).toBeTruthy();
+    expect(within(cardB).getByText("邮件服务")).toBeInTheDocument();
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("revokes an application once at the application level and removes all of its services", async () => {
@@ -85,7 +111,7 @@ describe("instance service authorizations", () => {
     });
     const bMail = entry("app-fixture-b", "https://b.example");
     let services = [aMail, aArchive, bMail];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, "confirm");
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST" && url.includes("/application-authorizations/")) {
         expect(url).toBe("/v1/account/application-authorizations/app-fixture-a/revoke");
@@ -98,18 +124,34 @@ describe("instance service authorizations", () => {
 
     mountPortal({ path: "/account/services", session: storedSession });
     const panel = await screen.findByRole("region", { name: "已授权应用服务" });
-    const appA = await within(panel).findByRole("region", {
-      name: "应用授权 邮件应用 app-fixture-a",
-    });
-    fireEvent.click(within(appA).getByRole("button", { name: "解除应用授权" }));
-
     await waitFor(() =>
-      expect(
-        within(panel).queryByRole("region", { name: "应用授权 邮件应用 app-fixture-a" }),
-      ).not.toBeInTheDocument(),
+      expect(panel.querySelector('[data-app-id="app-fixture-a"]')).not.toBeNull(),
     );
-    expect(
-      within(panel).getByRole("region", { name: "应用授权 邮件应用 app-fixture-b" }),
-    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(cardFor(panel as HTMLElement, "app-fixture-a")).getByRole("button", {
+        name: "查看详情：邮件应用（app-fixture-a）",
+      }),
+    );
+    let detailDialog = await screen.findByRole("dialog", { name: "邮件应用" });
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "解除应用授权" }));
+    const cancelDialog = await screen.findByRole("dialog", {
+      name: "解除“邮件应用”的全部授权？",
+    });
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "取消" }));
+    detailDialog = screen.getByRole("dialog", { name: "邮件应用" });
+    expect(within(detailDialog).getByText("邮件服务")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("归档服务")).toBeInTheDocument();
+
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "解除应用授权" }));
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: "解除“邮件应用”的全部授权？",
+    });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "确认解除" }));
+
+    await waitFor(() => expect(panel.querySelector('[data-app-id="app-fixture-a"]')).toBeNull());
+    expect(panel.querySelector('[data-app-id="app-fixture-b"]')).not.toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });
