@@ -5,6 +5,7 @@ import {
 } from "@uichat-mira/cloud-auth-contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { remoteScopeLabels } from "@/lib/grants/scope-labels";
 import type { DeviceGrantsController, HostGrantItem } from "@/lib/grants/use-device-grants";
 
@@ -34,6 +35,7 @@ export function MobileGrantRow({
   const pending = grants.pending;
   const isPending = pending?.hostId === hostId && pending.mobileDeviceId === grant.mobileDeviceId;
   const saving = isPending && pending?.action === "narrow";
+  const revoking = isPending && pending?.action === "revoke";
   const isRevoked = grant.status === "revoked";
   const canNarrow = !isRevoked && grant.scopes.length > 0;
   const selectedScopes = canonicalRemoteDeviceScopes(selected);
@@ -239,31 +241,15 @@ export function MobileGrantRow({
       ) : null}
 
       {confirmingRevoke ? (
-        <div className="cloud-grant-confirm">
-          <p className="cloud-grant-confirm-text">
-            撤销后，此手机设备将不再获得此 Desktop 的权限。Desktop 会在下次同步后生效。确定撤销？
-          </p>
-          <div className="cloud-grant-confirm-actions">
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              onClick={() => void revokeGrant()}
-              disabled={busy}
-            >
-              {isPending && pending?.action === "revoke" ? "撤销中…" : "确认撤销"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setConfirmingRevoke(false)}
-              disabled={isPending}
-            >
-              取消
-            </Button>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={`撤销「${mobileLabel(device)}」的授权？`}
+          description="撤销后，此手机设备将不再获得此 Desktop 的权限。Desktop 会在下次同步后生效，确定撤销？"
+          confirmLabel={revoking ? "撤销中…" : "确认撤销"}
+          tone="destructive"
+          busy={revoking}
+          onConfirm={() => void revokeGrant()}
+          onCancel={() => setConfirmingRevoke(false)}
+        />
       ) : null}
     </li>
   );

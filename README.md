@@ -71,6 +71,17 @@ Current code supports the first-party client `who-you-web` and its **exact** HTT
 
 - `pnpm run dev:api`: API only.
 - `pnpm run dev:web`: Portal only, expects an API at the proxy target above.
+
+### Frontend mock data (local development only)
+
+For UI revamps without seeding the local SQLite database or running external services, open the Vite dev server with `?mock=1`:
+
+- `http://localhost:15173/account?mock=1` — auto-authenticated mock session with rich data for account overview, devices/grants, applications, authorized services, security, Cloud Agent and DC console. Use the port configured in `MIRA_AUTH_WEB_PORT` (default `5173`).
+- `?mock=<scenario>` or the bottom-right mock panel switches scenarios: `rich` (default), `empty` (empty states), `stress` (long labels and large lists), `slow` (~2.2s latency for skeletons), `error` (503 failures), `expired` (401 session invalidation after entering), `unauth` (starts signed out; any non-empty credentials sign in).
+- Mock requests are intercepted in the browser via `window.fetch`; in-memory mutations (narrow/revoke grants, disable/remove/register apps, revoke service grants, pause/run schedules, DC start/stop) never touch the backend or SQLite. Non-API requests pass through to the real API.
+- Exit via the panel's **退出 Mock** button or open any page with `?mock=0` (tab-scoped `sessionStorage` keeps mock off afterwards). `import.meta.env.DEV` dead-code elimination keeps the mock code and fixtures out of production bundles.
+
+Implementation lives in `apps/web/src/mocks/` (covered by `apps/web/tests/unit/dev-mocks.test.ts`).
 - `pnpm run seed:dev`: create or reset the local seed account from `.env`.
 
 Node.js 24 or newer is required: the API relies on `node:sqlite` and `crypto.argon2`. Verify with `node -v` before starting the stack, since a Node 22 default shell silently lacks `crypto.argon2`.
@@ -118,6 +129,7 @@ See docs/host-grants-v0.md for the OPS-020 Host -> Mobile Remote V1 scope ledger
 
 - Current dev contract: [Mira ID 开放平台接入协议](docs/open-platform-protocol-v1.md).
 - Developer-facing walkthrough: [开放平台开发指南](docs/open-platform-developer-guide.md).
-- Historical (retired): [OPS-047 / OPS-049 service registry](docs/service-registry-v0.md).
+- Historical (retired): [OPS-047 / OPS-049 service registry](docs/service-registry-v0.md)
+- Boundary & migration: [生态服务接入与传输边界说明](docs/open-platform-service-boundaries.md)（Shiyan 迁移、Portal 占位清理与 Relay 传输边界）.
 
-On dev, OPS-050/051/052 provide instance registration, application-scoped OAuth and instance-bound service credentials. Who You and Mobile have migrated on their dev branches. Legacy administrator enrollment, management bearer, serviceId-only catalog/credential and Who You named-audience issuance are removed; historical rows and migrations are not used as authorization. Native Desktop/Mobile OAuth, Relay, Guanlan and Shiyan credential issuance remain independent. Production deployment and cross-environment acceptance are separate; see OPS-053.
+On dev, OPS-050/051/052 provide instance registration, application-scoped OAuth and instance-bound service credentials. Who You and Mobile have migrated on their dev branches. Legacy administrator enrollment, management bearer, serviceId-only catalog/credential and Who You named-audience issuance are removed; historical rows and migrations are not used as authorization. Native Desktop/Mobile OAuth, Relay transport tickets and Guanlan credential issuance remain independent; Shiyan's hardcoded named audience (`mira:cloud-shiyan` / `shiyan:authenticate`) is retired, and Shiyan and other ecosystem services integrate via Open Platform V1 instance services. The Portal no longer hardcodes "尚未接入" placeholders for Cloud Shiyan or Hosted Relay. Production deployment and cross-environment acceptance are separate; see OPS-053.

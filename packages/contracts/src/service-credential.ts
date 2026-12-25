@@ -2,12 +2,8 @@ import { z } from "zod";
 import {
   applicationIdSchema,
   applicationServiceResourceSchema,
-} from "./application-instance.js";
-import {
-  registeredServiceAudienceSchema,
-  registeredServiceScopeSchema,
   serviceIdSchema,
-} from "./service-registry.js";
+} from "./application-instance.js";
 
 /**
  * Canonical, deployment-neutral issuer identity for Cloud Auth service
@@ -16,7 +12,6 @@ import {
  */
 export const SERVICE_CREDENTIAL_ISSUER = "mira:cloud-auth" as const;
 
-export const CLOUD_SHIYAN_AUDIENCE = "mira:cloud-shiyan" as const;
 export const CLOUD_RELAY_TRANSPORT_AUDIENCE = "mira:cloud-relay-transport" as const;
 /**
  * Mira-internal Guanlan audience. The value is owned by the Guanlan resource
@@ -30,18 +25,12 @@ export const CLOUD_GUANLAN_AUDIENCE = "mira:cloud-guanlan" as const;
  */
 export const CLOUD_WHO_YOU_AUDIENCE = "mira:who-you" as const;
 
-const canonicalServiceCredentialAudienceSchema = z.enum([
-  CLOUD_SHIYAN_AUDIENCE,
+export const serviceCredentialAudienceSchema = z.enum([
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
   CLOUD_GUANLAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
 ]);
-export const serviceCredentialAudienceSchema = z.union([
-  canonicalServiceCredentialAudienceSchema,
-  registeredServiceAudienceSchema,
-]);
 
-export const SHIYAN_AUTHENTICATE_SCOPE = "shiyan:authenticate" as const;
 export const RELAY_TRANSPORT_SCOPE = "relay:transport" as const;
 /** Read gate of the Guanlan MCP resource; required for every Guanlan credential. */
 export const GUANLAN_READ_SCOPE = "guanlan.read" as const;
@@ -58,8 +47,7 @@ export const WHOYOU_MAIL_WRITE_SCOPE = "whoyou.mail.write" as const;
  */
 export const WHOYOU_MAIL_SEND_SCOPE = "whoyou.mail.send" as const;
 
-const canonicalServiceCredentialScopeSchema = z.enum([
-  SHIYAN_AUTHENTICATE_SCOPE,
+export const serviceCredentialScopeSchema = z.enum([
   RELAY_TRANSPORT_SCOPE,
   GUANLAN_READ_SCOPE,
   GUANLAN_WRITE_SCOPE,
@@ -67,7 +55,6 @@ const canonicalServiceCredentialScopeSchema = z.enum([
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_MAIL_SEND_SCOPE,
 ]);
-export const serviceCredentialScopeSchema = z.union([canonicalServiceCredentialScopeSchema, registeredServiceScopeSchema]);
 
 export const serviceCredentialKeyIdSchema = z
   .string()
@@ -134,15 +121,6 @@ function refineTemporalClaims(claims: TemporalClaims, context: z.RefinementCtx):
     });
   }
 }
-
-export const shiyanServiceCredentialClaimsSchema = z
-  .object({
-    ...commonClaimsShape,
-    aud: z.literal(CLOUD_SHIYAN_AUDIENCE),
-    scope: z.tuple([z.literal(SHIYAN_AUTHENTICATE_SCOPE)]),
-  })
-  .strict()
-  .superRefine(refineTemporalClaims);
 
 export const relayServiceCredentialClaimsSchema = z
   .object({
@@ -354,19 +332,6 @@ export const whoYouServiceCredentialClaimsSchema = z
   })
   .superRefine(refineTemporalClaims);
 
-export const registeredServiceClaimsSchema = z.object({
-  ...commonClaimsShape,
-  aud: registeredServiceAudienceSchema,
-  scope: z.array(registeredServiceScopeSchema).min(1).max(32),
-}).strict().superRefine((claims, context) => {
-  const serviceId = claims.aud.slice("mira:service:".length);
-  if (new Set(claims.scope).size !== claims.scope.length ||
-      !claims.scope.every(scope => scope.startsWith(`service:${serviceId}:`))) {
-    context.addIssue({ code: "custom", message: "Invalid registered-service scope", path: ["scope"] });
-  }
-  refineTemporalClaims(claims, context);
-});
-
 /**
  * Scope carried by an instance-scoped application service credential. It is the
  * exact declared service scope, not a platform-global permission. Duplicate and
@@ -408,12 +373,10 @@ export const applicationServiceClaimsSchema = z.object({
 
 export const serviceCredentialClaimsSchema = z.union([
   z.discriminatedUnion("aud", [
-    shiyanServiceCredentialClaimsSchema,
     relayServiceCredentialClaimsSchema,
     guanlanServiceCredentialClaimsSchema,
     whoYouServiceCredentialClaimsSchema,
   ]),
-  registeredServiceClaimsSchema,
 ]);
 
 /**
@@ -450,11 +413,6 @@ export const guanlanRequestedScopesSchema = z
 const baseServiceCredentialRequestSchema = z.discriminatedUnion("audience", [
   z
     .object({
-      audience: z.literal(CLOUD_SHIYAN_AUDIENCE),
-    })
-    .strict(),
-  z
-    .object({
       audience: z.literal(CLOUD_RELAY_TRANSPORT_AUDIENCE),
       relay: relayTicketContextSchema,
     })
@@ -467,7 +425,8 @@ const baseServiceCredentialRequestSchema = z.discriminatedUnion("audience", [
     .strict(),
 ]);
 
-// This issuance endpoint serves only the independent first-party authorities.
+// Only independent transport/internal authorities keep named-audience tickets.
+// Applications (including Shiyan) use instance-bound V1 credentials instead.
 export const serviceCredentialRequestSchema = baseServiceCredentialRequestSchema;
 
 export const issuedServiceCredentialSchema = z
@@ -532,7 +491,6 @@ export type ApplicationServiceClaims = z.infer<typeof applicationServiceClaimsSc
 export type RelayConnectionRole = z.infer<typeof relayConnectionRoleSchema>;
 export type RelayTicketContext = z.infer<typeof relayTicketContextSchema>;
 export type ServiceCredentialJwtHeader = z.infer<typeof serviceCredentialJwtHeaderSchema>;
-export type ShiyanServiceCredentialClaims = z.infer<typeof shiyanServiceCredentialClaimsSchema>;
 export type RelayServiceCredentialClaims = z.infer<typeof relayServiceCredentialClaimsSchema>;
 export type GuanlanServiceCredentialClaims = z.infer<
   typeof guanlanServiceCredentialClaimsSchema

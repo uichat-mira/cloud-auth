@@ -8,6 +8,8 @@ cloud-auth owns Mira Cloud Account, Mira Device, Cloud Session, and service-cred
 
 - Keep the service contract deployment-neutral even though V0 deploys to the Mira self-managed server.
 - Do not absorb Shiyan business authorization, Relay business semantics, Desktop local identity, Remote V1 authorization, Provider credentials, MCP secrets, or user content.
+- Do not hardcode ecosystem applications (such as Shiyan) as named service-credential audiences/scopes or static Portal placeholders; they integrate through Open Platform V1 instance declarations, OAuth grants and `/v1/application-services` credentials.
+- Keep Hosted Relay transport tickets (`relay:transport`, `relayRoom` admission) as transport-only authority for Remote V1, separate from Portal entries and open-platform app services.
 - Local/Direct/Tailscale product paths must not become dependent on this service.
 - Keep persistence behind the storage boundary; SQLite WAL is the V0 implementation, not a client contract.
 - Do not add public registration, OAuth, Passkeys, self-service recovery, Redis, PostgreSQL, or device proof-of-possession unless an authorized work item explicitly changes scope.

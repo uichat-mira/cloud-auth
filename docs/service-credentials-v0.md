@@ -1,6 +1,6 @@
 # Mira Cloud Service Credentials V0
 
-> **Dev cutover (OPS-052, 2026-11-25):** the Who You named audience, its read/write/confirmation issuance requests, and generic serviceId-only issuance described below are retired. They are historical claims, not supported issuance instructions. Only Shiyan, Relay and Guanlan retain the independent /v1/service-credentials request contract; applications use [instance-bound V1 credentials](open-platform-service-credentials-v1.md). JWKS remains shared. Production promotion is separate.
+> **Dev cutover & boundary update (OPS-052 2026-11-25；边界更新 2026-12-25):** the Who You named audience, **the Shiyan named audience (`mira:cloud-shiyan` / `shiyan:authenticate`, retired 2026-12-25)**, and generic `mira:service:*` serviceId-only issuance are all retired. Requests for them to `/v1/service-credentials` return **400 `SERVICE_CREDENTIAL_INVALID_REQUEST`** and their claims schemas are removed from `serviceCredentialClaimsSchema`. **`POST /v1/service-credentials` now only serves Relay transport tickets and Guanlan**; Shiyan, Who You and other applications use [instance-bound V1 credentials](open-platform-service-credentials-v1.md). JWKS remains shared. See [生态服务接入与传输边界](open-platform-service-boundaries.md) for the canonical boundary and Shiyan migration guide. Unupdated Shiyan / Who You / service-registry examples below are preserved strictly as **historical records**. Production promotion is separate.
 
 This document describes the implemented OPS-008 run 1 and run 2 scope: the canonical service-credential contract, isolated Ed25519 signing/offline verification helpers, authenticated device-bound issuance, public verifier discovery, and the V0 signing-key overlap strategy. It also covers the OPS-019 account-owned Relay room/role admission layered on the same ticket contract, the GLN-013 Guanlan consumer credential, and the Who You draft-send and mailbox-identity confirmation credentials.
 
@@ -62,7 +62,7 @@ Consumer identity and write authority are derived, not accepted from the client:
 | Field | Value |
 | --- | --- |
 | Issuer (`iss`) | `mira:cloud-auth` |
-| Cloud Shiyan audience | `mira:cloud-shiyan` |
+| Cloud Shiyan（**已退役历史 audience**） | ~~`mira:cloud-shiyan`~~（不再签发） |
 | Hosted Relay transport audience | `mira:cloud-relay-transport` |
 | Guanlan resource audience | `mira:cloud-guanlan` |
 | Who You mail audience | `mira:who-you` |
@@ -101,7 +101,7 @@ The only accepted header is:
 
 ### Claims
 
-Shiyan credential:
+Shiyan credential（**已退役历史格式**：不再签发，`serviceCredentialClaimsSchema` 亦拒绝）：
 
 ```json
 {
@@ -240,7 +240,9 @@ Who You mailbox identity confirmation (standalone write-only scope, no read or s
 
 Requires `Authorization: Bearer <Cloud Session>` for a device-bound, non-revoked session. Relay requests additionally require the caller device/platform and requested room/role to satisfy the OPS-019 admission rules above.
 
-Shiyan request:
+**Current accepted audiences**: only Hosted Relay and Guanlan below are accepted today. Shiyan and every Who You request example in this section are **retired historical examples** that now return `400 SERVICE_CREDENTIAL_INVALID_REQUEST`.
+
+Shiyan request（**已退役，现固定返回 400 `SERVICE_CREDENTIAL_INVALID_REQUEST`**）：
 
 ```json
 { "audience": "mira:cloud-shiyan" }
@@ -518,4 +520,4 @@ Cross-repository consumer implementation and evidence from SHY-001 and REL-001 r
 
 ## Account-registered services (OPS-047)
 
-See [service registry V0](service-registry-v0.md) for the registry-mediated credential endpoint, derived generic audiences, existing canonical audience reuse and bounded offline revocation. The original canonical issuance request contracts remain unchanged.
+See [service registry V0](service-registry-v0.md) for historical context only. The registry-mediated endpoints and their `service-registry.ts` / `trusted-application.ts` / `registeredServiceClaimsSchema` contracts have since been removed; generic `mira:service:*` credentials are not part of `serviceCredentialClaimsSchema`.

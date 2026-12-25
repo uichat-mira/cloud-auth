@@ -5,10 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   issuedServiceCredentialSchema,
   serviceCredentialErrorEnvelopeSchema,
 } from "@uichat-mira/cloud-auth-contracts";
@@ -272,26 +270,29 @@ describe("Relay ticket HTTP admission contract", () => {
     testContext.db.close();
   });
 
-  it("keeps Shiyan issuance and its error surface compatible", async () => {
+  it("rejects retired Shiyan issuance while keeping Relay error surface unchanged", async () => {
     const testContext = context();
     const accounts = await createAccounts(testContext);
 
     for (const session of [accounts.aliceDesktop, accounts.aliceMobile]) {
-      const response = await issue(testContext, session.sessionToken, {
-        audience: CLOUD_SHIYAN_AUDIENCE,
-      });
-      expect(response.statusCode).toBe(200);
-      const ticket = issuedServiceCredentialSchema.parse(response.json());
-      const verified = verifyServiceCredential(ticket.token, {
-        issuer: SERVICE_CREDENTIAL_ISSUER,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        publicKeys: trustedKeys(testContext),
-      });
-      expect(verified.claims).toMatchObject({
-        aud: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
-      });
-      expect(verified.claims).not.toHaveProperty("relay");
+      for (const body of [
+        { audience: "mira:cloud-shiyan" },
+        { audience: "mira:cloud-shiyan", scopes: ["shiyan:authenticate"] },
+        { audience: "mira:cloud-shiyan", scope: ["shiyan:authenticate"] },
+        {
+          audience: "mira:cloud-shiyan",
+          relay: { room: accounts.aliceHost.relayRoom, role: "client" },
+        },
+      ]) {
+        const response = await issue(testContext, session.sessionToken, body);
+        expect(response.statusCode).toBe(400);
+        expect(serviceCredentialErrorEnvelopeSchema.parse(response.json()).error.code).toBe(
+          "SERVICE_CREDENTIAL_INVALID_REQUEST",
+        );
+        expect(response.json()).not.toHaveProperty("token");
+        expect(response.body).not.toContain("token");
+        expect(response.body).not.toContain(accounts.aliceHost.relayRoom);
+      }
     }
 
     const malformed = await issue(testContext, accounts.aliceDesktop.sessionToken, {

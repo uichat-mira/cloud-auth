@@ -105,6 +105,11 @@ try {
       db.prepare("INSERT INTO application_instances(app_id,owner_account_id,origin,project_id,display_name,manifest_revision,manifest_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(app.appId,bob.id,new URL(app.homeUrl).origin,app.projectId,app.name,1,JSON.stringify(app),now,now);
     }
+    // GLN-012 projection only: mark alice delivered so the retained Guanlan
+    // native issuance path is exercised for real below. No Guanlan business data.
+    db.prepare("INSERT INTO guanlan_registration_outbox(account_id,status,updated_at) VALUES(?,?,?) " +
+      "ON CONFLICT(account_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
+      .run(alice.id,"delivered",now);
   } finally {db.close();}
   runtime=spawn(process.execPath,["dist/server.js"],{env,stdio:"ignore"});
   for(let i=0;i<30;i++){
@@ -152,13 +157,25 @@ try {
       signal:AbortSignal.timeout(5000)});
     assert.equal(res.status,404,method+" "+url);
   }
-  for(const audience of ["mira:who-you","mira:service:mail"]){
+  for(const audience of ["mira:who-you","mira:service:mail","mira:cloud-shiyan"]){
     assert.equal((await request("/v1/service-credentials",a.sessionToken,{audience})).status,400);
   }
-  assert.equal((await request("/v1/service-credentials",a.sessionToken,{audience:"mira:cloud-shiyan"})).status,200);
+  // Native issuance stays positively covered through a retained audience: a real
+  // signed, device-bound Guanlan credential from the packaged runtime.
+  const native=await request("/v1/service-credentials",a.sessionToken,{audience:"mira:cloud-guanlan",scopes:["guanlan.read"]});
+  assert.equal(native.status,200);
+  const nativeTicket=await native.json();
+  const [nh,np,ns]=nativeTicket.token.split(".");
+  const nativeHeader=JSON.parse(Buffer.from(nh,"base64url")),nativeClaims=JSON.parse(Buffer.from(np,"base64url"));
+  const nativeJwk=jwks.keys.find(k=>k.kid===nativeHeader.kid);
+  assert.ok(verify(null,Buffer.from(nh+"."+np),createPublicKey({key:nativeJwk,format:"jwk"}),Buffer.from(ns,"base64url")));
+  assert.equal(nativeClaims.aud,"mira:cloud-guanlan");
+  assert.deepEqual(nativeClaims.scope,["guanlan.read"]);
+  assert.equal(nativeClaims.sub,alice.id);assert.equal(nativeClaims.device_id,a.deviceId);
+  assert.equal(nativeClaims.consumer_id,alice.id);
   assert.equal((await request("/v1/auth/logout",a.sessionToken,{})).status,204);
   assert.equal((await request("/v1/application-services",a.sessionToken)).status,401);
-  console.log("OPS-052 packaged HTTP smoke PASS: real OAuth and instance grants, signed JWT/JWKS, account/instance isolation, revoke, retired V0 rejection, native issuance and logout");
+  console.log("OPS-052 packaged HTTP smoke PASS: real OAuth and instance grants, signed JWT/JWKS, account/instance isolation, revoke, retired audience rejection, native Guanlan issuance and logout");
 } finally {
   if(runtime && runtime.exitCode===null){runtime.kill();await once(runtime,"exit");}
   rmSync(directory,{recursive:true,force:true});

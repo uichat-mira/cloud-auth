@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { serviceIdSchema } from "./service-registry.js";
+
+/** Canonical local service identifier shared by open-platform declarations. */
+export const serviceIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 
 const safeHttpsUrl = z.string().max(2048).refine((value) => {
   try {

@@ -2,9 +2,11 @@
 
 - 维护方：cloud-auth / Mira ID；2026-11-25。
 - 状态：OPS-050/051/052 的实例登记、应用 OAuth、实例目录和短票已实现；旧开放应用 V0 入口在本次 dev 切换中删除。生产部署与 OPS-053 联验另行判断。
-- 协议语义总纲见 [应用接入协议 V1](open-platform-protocol-v1.md)。[服务登记 V0](service-registry-v0.md) 为历史合同；[服务凭据 V0](service-credentials-v0.md) 的 Relay、Guanlan、Shiyan 独立签发仍适用，旧 Who You 签发不再适用。
+- 协议语义总纲见 [应用接入协议 V1](open-platform-protocol-v1.md)，生态应用与传输协议边界见 [服务接入与传输边界](open-platform-service-boundaries.md)。[服务登记 V0](service-registry-v0.md) 为历史合同；[服务凭据 V0](service-credentials-v0.md) 中仅 Relay 传输票据与 Guanlan 独立签发仍适用；Shiyan 独立命名受众签发已退役（统一走本文实例级凭据），旧 Who You 与泛 `serviceId` 签发同样不再适用。
 
 ## 1. 边界与权威
+
+**应用接入唯一入口**：Shiyan、Who You 及任何第三方应用都通过实例声明 `services[].resource` 与 `scopes` 接入本文模型，不得在 cloud-auth 新增写死的命名 audience 或固定 scope（Shiyan 原 `mira:cloud-shiyan` 已退役）。
 
 OPS-052 的 canonical service identity 是：
 
@@ -208,7 +210,7 @@ Who You #92 与 Mobile #406 已合入各自 dev；不再依赖旧应用登记、
 
 - GET /v1/services、POST /v1/services/:serviceId/credential 与 /revoke；
 - /v1/application/services 管理接口与 application-enroll/rotate/enable/disable、service-register/revoke 运维命令；
-- POST /v1/service-credentials 的旧 Who You read/write/confirmation 及泛 serviceId audience 请求。Relay、Guanlan、Shiyan 的独立签发与 JWKS 不变。
+- POST /v1/service-credentials 的旧 Who You read/write/confirmation、Shiyan 命名 audience（`mira:cloud-shiyan`）及泛 `serviceId`（`mira:service:*`）请求。Relay 传输票据、Guanlan 的独立签发与 JWKS 共享保持不变；Shiyan 改用本文实例级凭据（见 [服务接入与传输边界](open-platform-service-boundaries.md)）。
 - 不迁移旧 grant；历史表仅保留迁移/历史记录，不参与 V1 授权，不接受旧管理 token，不建立双栈。旧 JWT 不能用于 V1；既有离线凭据按接收端合同及真实 exp 处理。
 
 ## 8. 验证与未完成项

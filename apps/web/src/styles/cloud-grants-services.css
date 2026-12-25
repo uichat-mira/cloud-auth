@@ -61,40 +61,8 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Open application groups                                             */
+/* Application brand tile + discovered service list                    */
 /* ------------------------------------------------------------------ */
-
-.cloud-application-group {
-  padding: 16px 0;
-  box-shadow: inset 0 0.5px 0 var(--mc-border-muted);
-}
-
-.cloud-application-group:last-child {
-  padding-bottom: 0;
-}
-
-.cloud-application-group-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-
-.cloud-application-group-head h3 {
-  margin: 0;
-  color: var(--mc-text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-
-.cloud-application-identity {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 12px;
-}
 
 .cloud-application-icon {
   position: relative;
@@ -125,12 +93,238 @@
   gap: 8px;
 }
 
+/* ------------------------------------------------------------------ */
+/* Application summary grid + detail dialog (我的应用)                  */
+/* ------------------------------------------------------------------ */
+
+.application-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mc-space-3);
+  align-items: stretch;
+}
+
+.application-card {
+  height: 100%;
+  transition:
+    background-color var(--mc-duration-fast) var(--mc-ease),
+    box-shadow var(--mc-duration-fast) var(--mc-ease);
+}
+
+.application-card:hover {
+  background: var(--mc-selected-bg);
+  box-shadow: var(--mc-hairline);
+}
+
+.application-card-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mc-space-3);
+  width: 100%;
+  height: 100%;
+  padding: var(--mc-space-4);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.application-card-top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--mc-space-3);
+}
+
+.application-card-title-group {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--mc-space-1);
+}
+
+.application-card-name-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mc-space-2);
+}
+
+.application-card-name {
+  overflow: hidden;
+  color: var(--mc-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.application-card-origin {
+  overflow: hidden;
+  color: var(--mc-text-faint);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.application-card-description {
+  display: -webkit-box;
+  min-height: 40px;
+  overflow: hidden;
+  color: var(--mc-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.application-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mc-space-2);
+  margin-top: auto;
+  padding-top: var(--mc-space-2);
+  box-shadow: inset 0 0.5px 0 var(--mc-border-muted);
+  color: var(--mc-text-faint);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.application-card-more {
+  color: var(--mc-accent);
+  font-weight: 550;
+}
+
+.application-detail-dialog {
+  width: min(680px, calc(100vw - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.application-detail-dialog[open] {
+  gap: 0;
+  overflow: hidden;
+}
+
+.application-detail-head {
+  flex: none;
+  padding: var(--mc-space-5) var(--mc-space-5) var(--mc-space-4);
+  box-shadow: inset 0 -0.5px 0 var(--mc-border-muted);
+}
+
+.application-detail-identity {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--mc-space-3);
+}
+
+.application-detail-title-block {
+  min-width: 0;
+}
+
+.application-detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-space-2);
+}
+
+.application-detail-title-row h2 {
+  overflow-wrap: anywhere;
+}
+
+.application-detail-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--mc-space-5);
+  padding: var(--mc-space-4) var(--mc-space-5);
+  overflow-y: auto;
+}
+
+.application-detail-section-title {
+  margin: 0 0 var(--mc-space-2);
+  color: var(--mc-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.application-detail-footer {
+  flex: none;
+  margin: 0;
+  padding: var(--mc-space-3) var(--mc-space-5);
+  box-shadow: inset 0 0.5px 0 var(--mc-border-muted);
+}
+
+.application-copy-field {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-space-2);
+}
+
+.application-copy-status {
+  color: var(--mc-text-secondary);
+  font-size: 12px;
+}
+
+.application-callback-list {
+  display: grid;
+  gap: var(--mc-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 760px) {
+  .application-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 640px) {
-  .cloud-application-group-head {
-    flex-direction: column;
+  .application-detail-head,
+  .application-detail-body {
+    padding-right: var(--mc-space-4);
+    padding-left: var(--mc-space-4);
   }
 
-  .cloud-application-group-head > [data-slot="button"] {
-    width: 100%;
+  .application-detail-footer {
+    padding-right: var(--mc-space-4);
+    padding-left: var(--mc-space-4);
   }
+}
+
+/* Authorized service items inside the authorization detail dialog */
+.authorized-service-detail-list {
+  display: grid;
+  gap: var(--mc-space-2);
+}
+
+.authorized-service-detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mc-space-1);
+  padding: var(--mc-space-3);
+  border-radius: var(--mc-r-sm);
+  background: var(--mc-surface-1);
+  box-shadow: var(--mc-hairline-muted);
+}
+
+.authorized-service-item-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--mc-space-2);
 }
