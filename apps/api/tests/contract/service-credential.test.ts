@@ -1,12 +1,13 @@
 import { generateKeyPairSync, sign as cryptoSign, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
+  GUANLAN_READ_SCOPE,
+  GUANLAN_WRITE_SCOPE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   WHOYOU_MAIL_SEND_SCOPE,
   WHOYOU_READ_SCOPE,
 } from "@uichat-mira/cloud-auth-contracts";
@@ -34,13 +35,33 @@ function signRawToken(header: unknown, payload: unknown, key: KeyObject): string
   return `${signingInput}.${signature.toString("base64url")}`;
 }
 
+/**
+ * Retired Shiyan claims fixture. The retired audience and scope literals are
+ * spelled out on purpose as negative-test data: even validly signed historical
+ * or forged Shiyan tokens must fail the canonical claims contract.
+ */
 function shiyanClaims(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     iss: SERVICE_CREDENTIAL_ISSUER,
     sub: ACCOUNT_ID,
     device_id: DEVICE_ID,
-    aud: CLOUD_SHIYAN_AUDIENCE,
-    scope: [SHIYAN_AUTHENTICATE_SCOPE],
+    aud: "mira:cloud-shiyan",
+    scope: ["shiyan:authenticate"],
+    iat: FIXED_NOW_SECONDS,
+    nbf: FIXED_NOW_SECONDS,
+    exp: FIXED_NOW_SECONDS + 300,
+    ...overrides,
+  };
+}
+
+function guanlanClaims(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    iss: SERVICE_CREDENTIAL_ISSUER,
+    sub: ACCOUNT_ID,
+    device_id: DEVICE_ID,
+    aud: CLOUD_GUANLAN_AUDIENCE,
+    scope: [GUANLAN_READ_SCOPE],
+    consumer_id: ACCOUNT_ID,
     iat: FIXED_NOW_SECONDS,
     nbf: FIXED_NOW_SECONDS,
     exp: FIXED_NOW_SECONDS + 300,
@@ -67,12 +88,12 @@ function header(overrides: Record<string, unknown> = {}): Record<string, unknown
   return { alg: "EdDSA", typ: "JWT", kid: KEY_ID, ...overrides };
 }
 
-function shiyanVerifier(
+function guanlanVerifier(
   overrides: Partial<ServiceCredentialVerifierConfig> = {},
 ): ServiceCredentialVerifierConfig {
   return {
     issuer: SERVICE_CREDENTIAL_ISSUER,
-    audience: CLOUD_SHIYAN_AUDIENCE,
+    audience: CLOUD_GUANLAN_AUDIENCE,
     publicKeys: new Map([[KEY_ID, publicKey]]),
     now: () => FIXED_NOW,
     ...overrides,
@@ -92,14 +113,15 @@ function relayVerifier(
   };
 }
 
-function issueShiyanToken(): string {
+function issueGuanlanToken(): string {
   return issueServiceCredential(
     { privateKey, keyId: KEY_ID, now: () => FIXED_NOW },
     {
       accountId: ACCOUNT_ID,
       deviceId: DEVICE_ID,
-      audience: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      audience: CLOUD_GUANLAN_AUDIENCE,
+      scope: [GUANLAN_READ_SCOPE],
+      consumerId: ACCOUNT_ID,
     },
   );
 }
@@ -132,8 +154,8 @@ function expectVerificationError(
 }
 
 describe("service credential verification contract", () => {
-  it("verifies a valid Shiyan credential and returns canonical claims", () => {
-    const verified = verifyServiceCredential(issueShiyanToken(), shiyanVerifier());
+  it("verifies a valid Guanlan credential and returns canonical claims", () => {
+    const verified = verifyServiceCredential(issueGuanlanToken(), guanlanVerifier());
 
     expect(verified.keyId).toBe(KEY_ID);
     expect(verified.expiresAt.toISOString()).toBe("2026-10-24T10:05:00.000Z");
@@ -141,12 +163,43 @@ describe("service credential verification contract", () => {
       iss: SERVICE_CREDENTIAL_ISSUER,
       sub: ACCOUNT_ID,
       device_id: DEVICE_ID,
-      aud: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      aud: CLOUD_GUANLAN_AUDIENCE,
+      scope: [GUANLAN_READ_SCOPE],
+      consumer_id: ACCOUNT_ID,
       iat: FIXED_NOW_SECONDS,
       nbf: FIXED_NOW_SECONDS,
       exp: FIXED_NOW_SECONDS + 300,
     });
+  });
+
+  it("rejects historical or forged Shiyan credentials with INVALID_CLAIMS", () => {
+    for (const claims of [
+      shiyanClaims(),
+      shiyanClaims({ scope: ["shiyan:authenticate", RELAY_TRANSPORT_SCOPE] }),
+      shiyanClaims({ scope: [GUANLAN_READ_SCOPE] }),
+    ]) {
+      const forged = signRawToken(header(), claims, privateKey);
+      expectVerificationError(
+        () => verifyServiceCredential(forged, relayVerifier()),
+        "INVALID_CLAIMS",
+      );
+      expectVerificationError(
+        () => verifyServiceCredential(forged, guanlanVerifier()),
+        "INVALID_CLAIMS",
+      );
+    }
+
+    // A verifier still configured with the retired audience fails closed too.
+    expectVerificationError(
+      () =>
+        verifyServiceCredential(
+          issueGuanlanToken(),
+          guanlanVerifier({
+            audience: "mira:cloud-shiyan" as ServiceCredentialVerifierConfig["audience"],
+          }),
+        ),
+      "INVALID_VERIFIER_CONFIG",
+    );
   });
 
   it("verifies a hosted Relay ticket only against the requested room and role", () => {
@@ -178,27 +231,30 @@ describe("service credential verification contract", () => {
     );
   });
 
-  it("keeps Shiyan and Relay audiences non-interchangeable", () => {
+  it("keeps Guanlan and Relay audiences non-interchangeable", () => {
     expectVerificationError(
-      () => verifyServiceCredential(issueShiyanToken(), relayVerifier()),
+      () => verifyServiceCredential(issueGuanlanToken(), relayVerifier()),
       "AUDIENCE_MISMATCH",
     );
     expectVerificationError(
-      () => verifyServiceCredential(issueRelayToken(), shiyanVerifier()),
+      () => verifyServiceCredential(issueRelayToken(), guanlanVerifier()),
       "AUDIENCE_MISMATCH",
     );
   });
 
   it("rejects unexpected or malformed scope and Relay context", () => {
     for (const claims of [
-      shiyanClaims({ scope: [RELAY_TRANSPORT_SCOPE] }),
-      shiyanClaims({ scope: [SHIYAN_AUTHENTICATE_SCOPE, RELAY_TRANSPORT_SCOPE] }),
-      shiyanClaims({ scope: [] }),
-      shiyanClaims({ scope: undefined }),
-      shiyanClaims({ aud: CLOUD_RELAY_TRANSPORT_AUDIENCE }),
+      guanlanClaims({ scope: [RELAY_TRANSPORT_SCOPE] }),
+      guanlanClaims({ scope: [GUANLAN_READ_SCOPE, RELAY_TRANSPORT_SCOPE] }),
+      guanlanClaims({ scope: [GUANLAN_WRITE_SCOPE] }),
+      guanlanClaims({ scope: ["shiyan:authenticate"] }),
+      guanlanClaims({ scope: [] }),
+      guanlanClaims({ scope: undefined }),
+      guanlanClaims({ consumer_id: "account-0002" }),
+      guanlanClaims({ aud: CLOUD_RELAY_TRANSPORT_AUDIENCE }),
     ]) {
       expectVerificationError(
-        () => verifyServiceCredential(signRawToken(header(), claims, privateKey), shiyanVerifier()),
+        () => verifyServiceCredential(signRawToken(header(), claims, privateKey), guanlanVerifier()),
         "INVALID_CLAIMS",
       );
     }
@@ -209,6 +265,8 @@ describe("service credential verification contract", () => {
       relayClaims({ relay: { room: "room 7f3a", role: "client" } }),
       relayClaims({ remoteToolScope: "terminal" }),
       relayClaims({ scope: [RELAY_TRANSPORT_SCOPE, "remote:terminal"] }),
+      relayClaims({ scope: [GUANLAN_READ_SCOPE] }),
+      relayClaims({ scope: ["shiyan:authenticate"] }),
     ]) {
       expectVerificationError(
         () => verifyServiceCredential(signRawToken(header(), claims, privateKey), relayVerifier()),
@@ -218,7 +276,7 @@ describe("service credential verification contract", () => {
   });
 
   it("rejects malformed headers and unsigned or unsupported algorithms", () => {
-    const payload = shiyanClaims();
+    const payload = guanlanClaims();
     for (const token of [
       "not-a-jwt",
       "a.b",
@@ -230,7 +288,7 @@ describe("service credential verification contract", () => {
       signRawToken({ alg: "EdDSA", typ: "JWT" }, payload, privateKey),
     ]) {
       expectVerificationError(
-        () => verifyServiceCredential(token, shiyanVerifier()),
+        () => verifyServiceCredential(token, guanlanVerifier()),
         token === "not-a-jwt" || token === "a.b" || token === "a.b.c.d"
           ? "MALFORMED_TOKEN"
           : "INVALID_HEADER",
@@ -242,8 +300,8 @@ describe("service credential verification contract", () => {
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          signRawToken(header({ kid: "untrusted-key" }), shiyanClaims(), privateKey),
-          shiyanVerifier(),
+          signRawToken(header({ kid: "untrusted-key" }), guanlanClaims(), privateKey),
+          guanlanVerifier(),
         ),
       "UNKNOWN_KEY",
     );
@@ -251,23 +309,23 @@ describe("service credential verification contract", () => {
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          signRawToken(header(), shiyanClaims(), otherKeys.privateKey),
-          shiyanVerifier(),
+          signRawToken(header(), guanlanClaims(), otherKeys.privateKey),
+          guanlanVerifier(),
         ),
       "INVALID_SIGNATURE",
     );
 
-    const valid = issueShiyanToken();
+    const valid = issueGuanlanToken();
     const [headerSegment, , signatureSegment] = valid.split(".");
     const modifiedPayload = Buffer.from(
-      JSON.stringify(shiyanClaims({ sub: "another-account" })),
+      JSON.stringify(guanlanClaims({ sub: "another-account" })),
       "utf8",
     ).toString("base64url");
     expectVerificationError(
       () =>
         verifyServiceCredential(
           `${headerSegment}.${modifiedPayload}.${signatureSegment}`,
-          shiyanVerifier(),
+          guanlanVerifier(),
         ),
       "INVALID_SIGNATURE",
     );
@@ -280,14 +338,14 @@ describe("service credential verification contract", () => {
     ]);
 
     expect(
-      verifyServiceCredential(issueShiyanToken(), shiyanVerifier({ publicKeys: trustedKeys })).keyId,
+      verifyServiceCredential(issueGuanlanToken(), guanlanVerifier({ publicKeys: trustedKeys })).keyId,
     ).toBe(KEY_ID);
 
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          signRawToken(header({ kid: "retiring-key" }), shiyanClaims(), privateKey),
-          shiyanVerifier({ publicKeys: trustedKeys }),
+          signRawToken(header({ kid: "retiring-key" }), guanlanClaims(), privateKey),
+          guanlanVerifier({ publicKeys: trustedKeys }),
         ),
       "INVALID_SIGNATURE",
     );
@@ -297,22 +355,22 @@ describe("service credential verification contract", () => {
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          signRawToken(header(), shiyanClaims({ iss: "mira:other-issuer" }), privateKey),
-          shiyanVerifier(),
+          signRawToken(header(), guanlanClaims({ iss: "mira:other-issuer" }), privateKey),
+          guanlanVerifier(),
         ),
       "ISSUER_MISMATCH",
     );
 
     for (const claims of [
-      shiyanClaims({ sub: "" }),
-      shiyanClaims({ sub: undefined }),
-      shiyanClaims({ device_id: "" }),
-      shiyanClaims({ device_id: undefined }),
-      shiyanClaims({ iat: undefined }),
-      shiyanClaims({ nbf: FIXED_NOW_SECONDS + 1, exp: FIXED_NOW_SECONDS }),
+      guanlanClaims({ sub: "" }),
+      guanlanClaims({ sub: undefined }),
+      guanlanClaims({ device_id: "" }),
+      guanlanClaims({ device_id: undefined }),
+      guanlanClaims({ iat: undefined }),
+      guanlanClaims({ nbf: FIXED_NOW_SECONDS + 1, exp: FIXED_NOW_SECONDS }),
     ]) {
       expectVerificationError(
-        () => verifyServiceCredential(signRawToken(header(), claims, privateKey), shiyanVerifier()),
+        () => verifyServiceCredential(signRawToken(header(), claims, privateKey), guanlanVerifier()),
         "INVALID_CLAIMS",
       );
     }
@@ -322,8 +380,8 @@ describe("service credential verification contract", () => {
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          issueShiyanToken(),
-          shiyanVerifier({ now: () => new Date((FIXED_NOW_SECONDS + 301) * 1000) }),
+          issueGuanlanToken(),
+          guanlanVerifier({ now: () => new Date((FIXED_NOW_SECONDS + 301) * 1000) }),
         ),
       "EXPIRED",
     );
@@ -333,13 +391,13 @@ describe("service credential verification contract", () => {
         verifyServiceCredential(
           signRawToken(
             header(),
-            shiyanClaims({
+            guanlanClaims({
               nbf: FIXED_NOW_SECONDS + 30,
               exp: FIXED_NOW_SECONDS + 330,
             }),
             privateKey,
           ),
-          shiyanVerifier(),
+          guanlanVerifier(),
         ),
       "NOT_YET_VALID",
     );
@@ -349,14 +407,14 @@ describe("service credential verification contract", () => {
         verifyServiceCredential(
           signRawToken(
             header(),
-            shiyanClaims({
+            guanlanClaims({
               iat: FIXED_NOW_SECONDS + 30,
               nbf: FIXED_NOW_SECONDS + 30,
               exp: FIXED_NOW_SECONDS + 330,
             }),
             privateKey,
           ),
-          shiyanVerifier(),
+          guanlanVerifier(),
         ),
       "IAT_IN_FUTURE",
     );
@@ -366,20 +424,21 @@ describe("service credential verification contract", () => {
       {
         accountId: ACCOUNT_ID,
         deviceId: DEVICE_ID,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_GUANLAN_AUDIENCE,
+        scope: [GUANLAN_READ_SCOPE],
+        consumerId: ACCOUNT_ID,
       },
     );
     expectVerificationError(
-      () => verifyServiceCredential(longLived, shiyanVerifier({ maxTtlSeconds: 300 })),
+      () => verifyServiceCredential(longLived, guanlanVerifier({ maxTtlSeconds: 300 })),
       "TTL_EXCEEDED",
     );
   });
 
   it("allows bounded clock skew but still rejects claims outside it", () => {
     const expired = verifyServiceCredential(
-      issueShiyanToken(),
-      shiyanVerifier({
+      issueGuanlanToken(),
+      guanlanVerifier({
         now: () => new Date((FIXED_NOW_SECONDS + 301) * 1000),
         clockSkewSeconds: 5,
       }),
@@ -389,8 +448,8 @@ describe("service credential verification contract", () => {
     expectVerificationError(
       () =>
         verifyServiceCredential(
-          issueShiyanToken(),
-          shiyanVerifier({
+          issueGuanlanToken(),
+          guanlanVerifier({
             now: () => new Date((FIXED_NOW_SECONDS + 306) * 1000),
             clockSkewSeconds: 5,
           }),
@@ -400,39 +459,39 @@ describe("service credential verification contract", () => {
   });
 
   it("rejects unsafe verifier configurations explicitly", () => {
-    const token = issueShiyanToken();
+    const token = issueGuanlanToken();
 
     expectVerificationError(
-      () => verifyServiceCredential(token, shiyanVerifier({ publicKeys: new Map() })),
+      () => verifyServiceCredential(token, guanlanVerifier({ publicKeys: new Map() })),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
-      () => verifyServiceCredential(token, shiyanVerifier({ issuer: "" })),
+      () => verifyServiceCredential(token, guanlanVerifier({ issuer: "" })),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
       () =>
         verifyServiceCredential(
           token,
-          shiyanVerifier({
+          guanlanVerifier({
             audience: "mira:unknown" as ServiceCredentialVerifierConfig["audience"],
           }),
         ),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
-      () => verifyServiceCredential(token, shiyanVerifier({ maxTtlSeconds: 601 })),
+      () => verifyServiceCredential(token, guanlanVerifier({ maxTtlSeconds: 601 })),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
-      () => verifyServiceCredential(token, shiyanVerifier({ clockSkewSeconds: 61 })),
+      () => verifyServiceCredential(token, guanlanVerifier({ clockSkewSeconds: 61 })),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
       () =>
         verifyServiceCredential(
           token,
-          shiyanVerifier({ expectedRelay: { room: "room-1", role: "client" } }),
+          guanlanVerifier({ expectedRelay: { room: "room-1", role: "client" } }),
         ),
       "INVALID_VERIFIER_CONFIG",
     );
@@ -456,7 +515,7 @@ describe("service credential verification contract", () => {
 
     // An invalid injected clock must not turn every expiry comparison into false.
     expectVerificationError(
-      () => verifyServiceCredential(issueShiyanToken(), shiyanVerifier({ now: () => new Date(NaN) })),
+      () => verifyServiceCredential(issueGuanlanToken(), guanlanVerifier({ now: () => new Date(NaN) })),
       "INVALID_VERIFIER_CONFIG",
     );
     expectVerificationError(
@@ -540,7 +599,7 @@ describe("Who You credential verification contract", () => {
     });
   });
 
-  it("keeps Who You audience non-interchangeable with Shiyan", () => {
+  it("keeps Who You audience non-interchangeable with Guanlan and Relay", () => {
     const token = issueServiceCredential(
       { privateKey, keyId: KEY_ID, now: () => FIXED_NOW },
       {
@@ -553,12 +612,28 @@ describe("Who You credential verification contract", () => {
     );
 
     expectVerificationError(
-      () => verifyServiceCredential(token, shiyanVerifier()),
+      () => verifyServiceCredential(token, guanlanVerifier()),
       "AUDIENCE_MISMATCH",
     );
     expectVerificationError(
-      () => verifyServiceCredential(issueShiyanToken(), whoYouVerifier()),
+      () => verifyServiceCredential(token, relayVerifier()),
       "AUDIENCE_MISMATCH",
+    );
+    expectVerificationError(
+      () => verifyServiceCredential(issueGuanlanToken(), whoYouVerifier()),
+      "AUDIENCE_MISMATCH",
+    );
+    expectVerificationError(
+      () => verifyServiceCredential(issueRelayToken(), whoYouVerifier()),
+      "AUDIENCE_MISMATCH",
+    );
+    expectVerificationError(
+      () =>
+        verifyServiceCredential(
+          signRawToken(header(), shiyanClaims(), privateKey),
+          whoYouVerifier(),
+        ),
+      "INVALID_CLAIMS",
     );
   });
 

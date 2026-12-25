@@ -158,6 +158,7 @@ All primitives accept `className` and forward native props. Import from `@/compo
 - Shell duplication is resolved: `.cloud-*` and `.console-*` share container/header/brand/mobile-hit recipes in `cloud-shell.css`; only navigation differs.
 - Active nav (`.cloud-nav-active`, `.console-nav-link[aria-current="page"]`) = the same neutral wash as hover + primary text; no accent fill, hairline or indicator.
 - DC node cards render one live region at most: the card-level state pill is not `role="status"`; only action feedback is announced.
+- `我的应用` (`applications-page.tsx`) and `已授权应用服务` (`instance-services.tsx`) share a 2-up summary card grid (`.application-card-grid` + `ApplicationBrandIcon` + name + `Badge` status + secondary meta + 2-line clamped summary + count / `详情 →`); details and management actions live in a detail modal (`ApplicationDetailDialog` / `AuthorizedAppDialog`) with pinned header/footer, scrollable `Facts` + item-list body, and bottom-right peer buttons. Each dialog derives its item from the live catalog so revoking/toggling updates it in place (removal closes it). Destructive confirmations layer `ConfirmDialog` on top.
 - Tables of facts use `Facts`; record lists keep their existing `.cloud-*` row recipes.
 - Loading skeletons are decorative; the loading sentence is the announced status.
 

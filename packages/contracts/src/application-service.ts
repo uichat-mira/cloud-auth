@@ -4,9 +4,9 @@ import {
   applicationIdSchema,
   applicationManifestSchema,
   applicationServiceResourceSchema,
+  serviceIdSchema,
 } from "./application-instance.js";
 import { applicationServiceScopeSchema } from "./service-credential.js";
-import { serviceIdSchema } from "./service-registry.js";
 
 /**
  * Canonical identity of one account's service binding inside one deployment

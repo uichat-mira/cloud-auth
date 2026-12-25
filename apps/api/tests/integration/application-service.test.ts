@@ -1,18 +1,24 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { sign as cryptoSign, type KeyObject } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   SERVICE_CREDENTIAL_ISSUER,
   applicationManifestSchema,
   applicationServiceCatalogSchema,
   applicationServiceCredentialSchema,
+  serviceCredentialAudienceSchema,
   type ApplicationManifest,
+  type ServiceCredentialAudience,
+  type ServiceCredentialScope,
 } from "@uichat-mira/cloud-auth-contracts";
 import { ApplicationServiceRepository } from "../../src/application-services/repository.js";
 import { verifyApplicationServiceCredential } from "../../src/service-credentials/verifier.js";
 import { verifyServiceCredential } from "../../src/service-credentials/verifier.js";
 import { issueServiceCredential } from "../../src/service-credentials/signer.js";
+import { ServiceCredentialIssuanceError } from "../../src/service-credentials/errors.js";
 import {
   createTestServiceCredentialContext,
   createTestServiceCredentialKeyMaterial,
@@ -28,6 +34,15 @@ const resourceA = originA + "/mcp";
 const resourceB = originB + "/mcp";
 const projectId = "mail-project";
 const serviceId = "mail";
+
+/** Hand-sign an arbitrary compact JWS so historical tokens stay testable. */
+function signRawToken(header: unknown, payload: unknown, key: KeyObject): string {
+  const headerSegment = Buffer.from(JSON.stringify(header), "utf8").toString("base64url");
+  const payloadSegment = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const signingInput = `${headerSegment}.${payloadSegment}`;
+  const signature = cryptoSign(null, Buffer.from(signingInput, "ascii"), key);
+  return `${signingInput}.${signature.toString("base64url")}`;
+}
 
 let directory: string | undefined;
 let context: ReturnType<typeof createTestServiceCredentialContext> | undefined;
@@ -341,12 +356,34 @@ describe("instance-scoped application service catalog and credentials", () => {
       headers:headers(alice.sessionToken),payload:{audience:legacyAudience}})).statusCode).toBe(400);
     expect((await credential(ctx, alice.sessionToken, appA, resourceA, 1)).statusCode).toBe(404);
 
-    // A genuinely signed, previously issued V0 ticket cannot cross the V1 boundary.
     if (!ctx.keyRing || !alice.deviceId) throw new Error("Missing fixture signing key or device");
-    const legacyTicket = issueServiceCredential(ctx.keyRing.signer, {
-      accountId: alice.account.id, deviceId: alice.deviceId,
-      audience: legacyAudience, scope: ["service:mail:read"],
-    });
+    const { signer } = ctx.keyRing;
+    const deviceId = alice.deviceId;
+    const legacyScope = ["service:mail:read"];
+
+    // The canonical signer can no longer mint a bare-serviceId ticket at all.
+    expect(() => issueServiceCredential(signer, {
+      accountId: alice.account.id, deviceId,
+      audience: legacyAudience as ServiceCredentialAudience,
+      scope: legacyScope as ServiceCredentialScope[],
+    })).toThrow(ServiceCredentialIssuanceError);
+
+    // A genuinely signed, previously issued V0 ticket still cannot cross the V1 boundary.
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const legacyTicket = signRawToken(
+      { alg: "EdDSA", typ: "JWT", kid: signer.keyId },
+      {
+        iss: SERVICE_CREDENTIAL_ISSUER,
+        sub: alice.account.id,
+        device_id: deviceId,
+        aud: legacyAudience,
+        scope: legacyScope,
+        iat: issuedAt,
+        nbf: issuedAt,
+        exp: issuedAt + 300,
+      },
+      signer.privateKey as KeyObject,
+    );
     expect(() => verifyApplicationServiceCredential(legacyTicket, {
       issuer: SERVICE_CREDENTIAL_ISSUER,
       expectedApplication: { appId: appA, serviceId, resource: resourceA },
@@ -357,9 +394,17 @@ describe("instance-scoped application service catalog and credentials", () => {
     const instanceTicket = applicationServiceCredentialSchema.parse(
       (await credential(ctx, alice.sessionToken, appA, resourceA, 1)).json(),
     );
+    // Retired bare-serviceId audience is no longer a valid verifier config audience.
+    expect(serviceCredentialAudienceSchema.safeParse(legacyAudience).success).toBe(false);
     expect(() => verifyServiceCredential(instanceTicket.token, {
       issuer: SERVICE_CREDENTIAL_ISSUER,
-      audience: legacyAudience,
+      audience: legacyAudience as ServiceCredentialAudience,
+      publicKeys: trustedServiceCredentialKeys(ctx),
+    })).toThrow();
+    // An instance-bound ticket also fails canonical named-audience verification.
+    expect(() => verifyServiceCredential(instanceTicket.token, {
+      issuer: SERVICE_CREDENTIAL_ISSUER,
+      audience: CLOUD_GUANLAN_AUDIENCE,
       publicKeys: trustedServiceCredentialKeys(ctx),
     })).toThrow();
   });

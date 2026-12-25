@@ -152,7 +152,7 @@ describe("instance application service V1 contract", () => {
     }
   });
 
-  it("keeps V0 bare-serviceId claims outside the instance credential contract", () => {
+  it("keeps retired bare-serviceId claims outside both canonical and instance contracts", () => {
     const legacy = {
       iss: SERVICE_CREDENTIAL_ISSUER,
       sub: "account-0001",
@@ -161,7 +161,7 @@ describe("instance application service V1 contract", () => {
       scope: ["service:mail:read"],
       ...temporal,
     };
-    expect(serviceCredentialClaimsSchema.parse(legacy)).toEqual(legacy);
+    expect(serviceCredentialClaimsSchema.safeParse(legacy).success).toBe(false);
     expect(applicationServiceClaimsSchema.safeParse(legacy).success).toBe(false);
     expect(applicationServiceClaimsSchema.safeParse({ ...appClaims, aud: legacy.aud }).success)
       .toBe(false);

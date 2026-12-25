@@ -431,16 +431,18 @@ describe("auth-backed route components", () => {
       const miraServices = screen.getByRole("region", { name: "Mira 服务" });
       expect(within(miraServices).getByText(/不代表账号已获得授权/)).toBeInTheDocument();
       const entries = within(miraServices).getAllByRole("listitem");
-      expect(entries).toHaveLength(4);
+      expect(entries).toHaveLength(2);
 
       expect(within(miraServices).getByText("DC 控制台")).toBeInTheDocument();
       expect(within(miraServices).getByText("Cloud Agent · 烤派")).toBeInTheDocument();
       expect(
         within(miraServices).getByRole("link", { name: "进入 Cloud Agent · 烤派" }),
       ).toHaveAttribute("href", "/account/services/cloud-agent");
-      expect(within(miraServices).getByText("Cloud Shiyan")).toBeInTheDocument();
-      expect(within(miraServices).getByText("Hosted Relay")).toBeInTheDocument();
-      expect(within(miraServices).getAllByText("尚未接入")).toHaveLength(2);
+      // Unconnected hardcoded placeholders are removed: Shiyan and other apps
+      // arrive through the open platform, never static rows here.
+      expect(within(miraServices).queryByText("Cloud Shiyan")).not.toBeInTheDocument();
+      expect(within(miraServices).queryByText("Hosted Relay")).not.toBeInTheDocument();
+      expect(within(miraServices).queryByText("尚未接入")).not.toBeInTheDocument();
 
       // The migrated DC page must stay inside the same account route and session.
       const dcLink = within(miraServices).getByRole("link", {

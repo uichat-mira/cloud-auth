@@ -10,12 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
+  GUANLAN_READ_SCOPE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_READ_SCOPE,
   issuedServiceCredentialSchema,
@@ -30,6 +30,8 @@ import {
 } from "../../src/service-credentials/index.js";
 import { createFirstPartySession } from "../helpers/oauth.js";
 import {
+  guanlanVerifier,
+  setGuanlanRegistrationStatus,
   createTestServiceCredentialContext,
   createTestServiceCredentialKeyMaterial,
   type TestServiceCredentialContext,
@@ -87,16 +89,6 @@ function trustedKeys(context: TestServiceCredentialContext): Map<string, KeyObje
   );
 }
 
-function shiyanVerifier(
-  context: TestServiceCredentialContext,
-): ServiceCredentialVerifierConfig {
-  return {
-    issuer: SERVICE_CREDENTIAL_ISSUER,
-    audience: CLOUD_SHIYAN_AUDIENCE,
-    publicKeys: trustedKeys(context),
-  };
-}
-
 function relayVerifier(
   context: TestServiceCredentialContext,
   room = "room-7f3a",
@@ -111,34 +103,28 @@ function relayVerifier(
 }
 
 describe("authenticated service credential issuance", () => {
-  it("issues a canonical Shiyan credential from a device-bound Cloud Session", async () => {
+  it("rejects retired Shiyan audience from a device-bound Cloud Session", async () => {
     const context = createContext();
     await context.service.provisionAccount("alice", password);
     const login = await context.service.login("alice", password, "127.0.0.1");
-    const device = await registerDevice(context, login.sessionToken);
+    await registerDevice(context, login.sessionToken);
 
-    const response = await issue(context, login.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
-    });
-
-    expect(response.statusCode).toBe(200);
-    const issued = issuedServiceCredentialSchema.parse(response.json());
-    expect(issued).toMatchObject({
-      tokenType: "Bearer",
-      audience: CLOUD_SHIYAN_AUDIENCE,
-    });
-    expect(response.body).not.toContain(login.sessionToken);
-
-    const verified = verifyServiceCredential(issued.token, shiyanVerifier(context));
-    expect(verified.claims).toMatchObject({
-      iss: SERVICE_CREDENTIAL_ISSUER,
-      sub: login.account.id,
-      device_id: device.id,
-      aud: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
-    });
-    expect(verified.expiresAt.toISOString()).toBe(issued.expiresAt);
-    expect(verified.keyId).toBe(context.keyRing?.activeKeyId);
+    for (const body of [
+      { audience: "mira:cloud-shiyan" },
+      { audience: "mira:cloud-shiyan", scopes: ["shiyan:authenticate"] },
+      { audience: "mira:cloud-shiyan", scope: ["shiyan:authenticate"] },
+      { audience: "mira:cloud-shiyan", accountId: login.account.id },
+      { audience: "mira:cloud-shiyan", relay: { room: "room-1", role: "client" } },
+    ]) {
+      const response = await issue(context, login.sessionToken, body);
+      expect(response.statusCode).toBe(400);
+      expect(serviceCredentialErrorEnvelopeSchema.parse(response.json()).error.code).toBe(
+        "SERVICE_CREDENTIAL_INVALID_REQUEST",
+      );
+      expect(response.json()).not.toHaveProperty("token");
+      expect(response.body).not.toContain("token");
+      expect(response.body).not.toContain("eyJ");
+    }
 
     context.db.close();
     await context.app.close();
@@ -182,7 +168,7 @@ describe("authenticated service credential issuance", () => {
     expect(() =>
       verifyServiceCredential(hostIssued.token, relayVerifier(context, host.relayRoom, "client")),
     ).toThrow(/Relay ticket does not match/);
-    expect(() => verifyServiceCredential(hostIssued.token, shiyanVerifier(context))).toThrow(
+    expect(() => verifyServiceCredential(hostIssued.token, guanlanVerifier(context))).toThrow(
       /audience/,
     );
 
@@ -204,12 +190,14 @@ describe("authenticated service credential issuance", () => {
     });
     expect(clientVerified.claims.device_id).not.toBe(host.deviceId);
 
-    const shiyan = await issue(context, desktop.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+    setGuanlanRegistrationStatus(context.db, desktop.account.id, "delivered");
+    const guanlan = await issue(context, desktop.sessionToken, {
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
+    expect(guanlan.statusCode).toBe(200);
     expect(() =>
       verifyServiceCredential(
-        issuedServiceCredentialSchema.parse(shiyan.json()).token,
+        issuedServiceCredentialSchema.parse(guanlan.json()).token,
         relayVerifier(context),
       ),
     ).toThrow(/audience/);
@@ -225,16 +213,21 @@ describe("authenticated service credential issuance", () => {
     const device = await registerDevice(context, login.sessionToken);
 
     for (const body of [
-      { audience: CLOUD_SHIYAN_AUDIENCE, accountId: "another-account" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, deviceId: "another-device" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, iss: "mira:attacker" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, kid: "attacker-key" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, scope: [RELAY_TRANSPORT_SCOPE] },
+      { audience: CLOUD_GUANLAN_AUDIENCE, accountId: "another-account" },
+      { audience: CLOUD_GUANLAN_AUDIENCE, deviceId: "another-device" },
+      { audience: CLOUD_GUANLAN_AUDIENCE, iss: "mira:attacker" },
+      { audience: CLOUD_GUANLAN_AUDIENCE, kid: "attacker-key" },
+      { audience: CLOUD_GUANLAN_AUDIENCE, scope: [RELAY_TRANSPORT_SCOPE] },
+      { audience: CLOUD_GUANLAN_AUDIENCE, scopes: [RELAY_TRANSPORT_SCOPE] },
       { audience: CLOUD_RELAY_TRANSPORT_AUDIENCE },
       { audience: CLOUD_RELAY_TRANSPORT_AUDIENCE, relay: { room: "room-1", role: "owner" } },
       { audience: CLOUD_RELAY_TRANSPORT_AUDIENCE, relay: { room: "room 1", role: "client" } },
       { audience: "mira:unknown" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, relay: { room: "room-1", role: "client" } },
+      { audience: "mira:service:mail" },
+      { audience: "mira:cloud-shiyan" },
+      { audience: "mira:cloud-shiyan", accountId: "another-account" },
+      { audience: "mira:cloud-shiyan", scope: [RELAY_TRANSPORT_SCOPE] },
+      { audience: "mira:cloud-shiyan", relay: { room: "room-1", role: "client" } },
     ]) {
       const response = await issue(context, login.sessionToken, body);
       expect(response.statusCode).toBe(400);
@@ -243,15 +236,18 @@ describe("authenticated service credential issuance", () => {
       );
     }
 
+    setGuanlanRegistrationStatus(context.db, login.account.id, "delivered");
     const valid = await issue(context, login.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
+    expect(valid.statusCode).toBe(200);
     const claims = verifyServiceCredential(
       issuedServiceCredentialSchema.parse(valid.json()).token,
-      shiyanVerifier(context),
+      guanlanVerifier(context),
     ).claims;
     expect(claims.device_id).toBe(device.id);
     expect(claims.sub).toBe(login.account.id);
+    expect(claims.scope).toEqual([GUANLAN_READ_SCOPE]);
 
     context.db.close();
     await context.app.close();
@@ -265,27 +261,29 @@ describe("authenticated service credential issuance", () => {
     const bobLogin = await context.service.login("bob", password, "127.0.0.2");
     const aliceDevice = await registerDevice(context, aliceLogin.sessionToken);
     const bobDevice = await registerDevice(context, bobLogin.sessionToken);
+    setGuanlanRegistrationStatus(context.db, aliceLogin.account.id, "delivered");
+    setGuanlanRegistrationStatus(context.db, bobLogin.account.id, "delivered");
 
     const aliceIssued = issuedServiceCredentialSchema.parse(
       (
         await issue(context, aliceLogin.sessionToken, {
-          audience: CLOUD_SHIYAN_AUDIENCE,
+          audience: CLOUD_GUANLAN_AUDIENCE,
         })
       ).json(),
     );
     const bobIssued = issuedServiceCredentialSchema.parse(
       (
         await issue(context, bobLogin.sessionToken, {
-          audience: CLOUD_SHIYAN_AUDIENCE,
+          audience: CLOUD_GUANLAN_AUDIENCE,
         })
       ).json(),
     );
 
-    expect(verifyServiceCredential(aliceIssued.token, shiyanVerifier(context)).claims).toMatchObject({
+    expect(verifyServiceCredential(aliceIssued.token, guanlanVerifier(context)).claims).toMatchObject({
       sub: aliceLogin.account.id,
       device_id: aliceDevice.id,
     });
-    expect(verifyServiceCredential(bobIssued.token, shiyanVerifier(context)).claims).toMatchObject({
+    expect(verifyServiceCredential(bobIssued.token, guanlanVerifier(context)).claims).toMatchObject({
       sub: bobLogin.account.id,
       device_id: bobDevice.id,
     });
@@ -301,20 +299,21 @@ describe("authenticated service credential issuance", () => {
     const secondLogin = await context.service.login("alice", password, "127.0.0.2");
     const firstDevice = await registerDevice(context, firstLogin.sessionToken, "desktop");
     const secondDevice = await registerDevice(context, secondLogin.sessionToken, "mobile");
+    setGuanlanRegistrationStatus(context.db, firstLogin.account.id, "delivered");
 
     expect(
-      (await issue(context, firstLogin.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, firstLogin.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(200);
     expect(
-      (await issue(context, secondLogin.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, secondLogin.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(200);
 
     context.deviceService.revoke(firstLogin.sessionToken, firstDevice.id);
 
     const revoked = await issue(context, firstLogin.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
     expect(revoked.statusCode).toBe(401);
     expect(serviceCredentialErrorEnvelopeSchema.parse(revoked.json()).error.code).toBe(
@@ -322,13 +321,13 @@ describe("authenticated service credential issuance", () => {
     );
 
     const stillValid = await issue(context, secondLogin.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
     expect(stillValid.statusCode).toBe(200);
     expect(
       verifyServiceCredential(
         issuedServiceCredentialSchema.parse(stillValid.json()).token,
-        shiyanVerifier(context),
+        guanlanVerifier(context),
       ).claims.device_id,
     ).toBe(secondDevice.id);
 
@@ -341,12 +340,13 @@ describe("authenticated service credential issuance", () => {
     await context.service.provisionAccount("alice", password);
     const login = await context.service.login("alice", password, "127.0.0.1");
     await registerDevice(context, login.sessionToken);
+    setGuanlanRegistrationStatus(context.db, login.account.id, "delivered");
 
     const loggedOut = await context.service.login("alice", password, "127.0.0.2");
     await registerDevice(context, loggedOut.sessionToken);
     context.service.logout(loggedOut.sessionToken);
     expect(
-      (await issue(context, loggedOut.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, loggedOut.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(401);
 
@@ -354,11 +354,11 @@ describe("authenticated service credential issuance", () => {
     await registerDevice(context, renewed.sessionToken);
     const replacement = context.service.renewSession(renewed.sessionToken);
     expect(
-      (await issue(context, renewed.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, renewed.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(401);
     expect(
-      (await issue(context, replacement.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, replacement.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(200);
 
@@ -370,17 +370,17 @@ describe("authenticated service credential issuance", () => {
       .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
       .run("2026-01-01T00:00:00.000Z", expiredSessionId!);
     expect(
-      (await issue(context, expired.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, expired.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(401);
 
     expect(
-      (await issue(context, login.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, login.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(200);
     context.service.setDisabled("alice", true);
     expect(
-      (await issue(context, login.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, login.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(401);
 
@@ -394,12 +394,12 @@ describe("authenticated service credential issuance", () => {
     const legacy = await context.service.login("alice", password, "127.0.0.1");
 
     for (const token of ["", "not-a-token", "mcs_v1.unknown.secret"]) {
-      const response = await issue(context, token, { audience: CLOUD_SHIYAN_AUDIENCE });
+      const response = await issue(context, token, { audience: CLOUD_GUANLAN_AUDIENCE });
       expect(response.statusCode).toBe(401);
     }
 
     const legacyResponse = await issue(context, legacy.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
     expect(legacyResponse.statusCode).toBe(403);
     expect(serviceCredentialErrorEnvelopeSchema.parse(legacyResponse.json()).error.code).toBe(
@@ -422,7 +422,7 @@ describe("authenticated service credential issuance", () => {
     expect((await context.app.inject({ method: "GET", url: "/ready" })).statusCode).toBe(200);
 
     const response = await issue(context, login.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
     expect(response.statusCode).toBe(503);
     expect(serviceCredentialErrorEnvelopeSchema.parse(response.json()).error.code).toBe(
@@ -450,7 +450,7 @@ describe("authenticated service credential issuance", () => {
     expect(context.keyRing).toBeNull();
     expect(context.service.getSession(login.sessionToken).account.username).toBe("alice");
     expect(
-      (await issue(context, login.sessionToken, { audience: CLOUD_SHIYAN_AUDIENCE }))
+      (await issue(context, login.sessionToken, { audience: CLOUD_GUANLAN_AUDIENCE }))
         .statusCode,
     ).toBe(503);
     expect(
@@ -480,6 +480,7 @@ describe("authenticated service credential issuance", () => {
     await context.service.provisionAccount("alice", password);
     const login = await context.service.login("alice", password, "127.0.0.1");
     const device = await registerDevice(context, login.sessionToken);
+    setGuanlanRegistrationStatus(context.db, login.account.id, "delivered");
 
     const jwksResponse = await context.app.inject({
       method: "GET",
@@ -494,13 +495,16 @@ describe("authenticated service credential issuance", () => {
     ]);
 
     const issuedResponse = await issue(context, login.sessionToken, {
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
     });
     const issued = issuedServiceCredentialSchema.parse(issuedResponse.json());
     const issuedHeader = JSON.parse(
       Buffer.from(issued.token.split(".")[0]!, "base64url").toString("utf8"),
     ) as { kid: string };
     expect(issuedHeader.kid).toBe(keyMaterial.activeKeyId);
+    expect(
+      verifyServiceCredential(issued.token, guanlanVerifier(context)).claims.sub,
+    ).toBe(login.account.id);
 
     const oldToken = issueServiceCredential(
       {
@@ -511,12 +515,13 @@ describe("authenticated service credential issuance", () => {
       {
         accountId: login.account.id,
         deviceId: device.id,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_GUANLAN_AUDIENCE,
+        scope: [GUANLAN_READ_SCOPE],
+        consumerId: login.account.id,
       },
     );
     expect(
-      verifyServiceCredential(oldToken, shiyanVerifier(context)).claims.sub,
+      verifyServiceCredential(oldToken, guanlanVerifier(context)).claims.sub,
     ).toBe(login.account.id);
 
     context.db.close();

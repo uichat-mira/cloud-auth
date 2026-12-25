@@ -81,7 +81,6 @@ describe("Mira ID application instance portal", () => {
 
     expect(await screen.findByText("狐邮")).toBeInTheDocument();
     expect(screen.getByText("你的邮件，由你掌控。")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "访问应用" })).toHaveAttribute("href", origin + "/");
     expect(document.querySelector('img[src="/v1/application-brand/' + appId + '"]')).not.toBeNull();
     const icon = document.querySelector('img[src="/v1/application-brand/' + appId + '"]')!;
     fireEvent.error(icon);
@@ -92,10 +91,30 @@ describe("Mira ID application instance portal", () => {
         document.querySelector('img[src="/v1/application-brand/' + appId + '"]'),
       ).not.toBeNull(),
     );
-    expect(screen.getByText("Project ID")).toBeInTheDocument();
-    expect(screen.getByText("Manifest 版本")).toBeInTheDocument();
-    expect(await screen.findByText("邮件服务")).toBeInTheDocument();
-    expect(screen.getByText("读取与管理已连接邮箱。")).toBeInTheDocument();
+
+    // Summary card only: full metadata, callbacks and services live in the detail dialog.
+    expect(screen.queryByText("Project ID")).not.toBeInTheDocument();
+    expect(screen.queryByText("Manifest 版本")).not.toBeInTheDocument();
+    expect(screen.queryByText("OAuth 回调")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "访问" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看详情：狐邮" }));
+    const detailDialog = await screen.findByRole("dialog", { name: "狐邮" });
+    expect(within(detailDialog).getByRole("link", { name: "访问" })).toHaveAttribute(
+      "href",
+      origin + "/",
+    );
+    expect(within(detailDialog).getByText("Project ID")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("Manifest 版本")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("OAuth 回调")).toBeInTheDocument();
+    expect(within(detailDialog).getByText(appId)).toBeInTheDocument();
+    expect(await within(detailDialog).findByText("邮件服务")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("读取与管理已连接邮箱。")).toBeInTheDocument();
+
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "关闭应用详情" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "狐邮" })).not.toBeInTheDocument(),
+    );
     expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(secret);
   });
@@ -124,7 +143,7 @@ describe("Mira ID application instance portal", () => {
 
   it("lets the owner disable and enable the instance without re-registering", async () => {
     let disabledAt: string | null = null;
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, "confirm");
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -137,20 +156,36 @@ describe("Mira ID application instance portal", () => {
       }),
     );
     mountPortal({ path: "/account/applications", session: storedSession });
-    fireEvent.click(await screen.findByRole("button", { name: "停用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看详情：狐邮" }));
+    let detailDialog = await screen.findByRole("dialog", { name: "狐邮" });
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "停用" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "停用“狐邮”？" });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "确认停用" }));
     expect(await screen.findByText("应用已停用。")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "启用" }));
+
+    // Detail dialog refreshes in place after the catalog reload.
+    detailDialog = await screen.findByRole("dialog", { name: "狐邮" });
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "启用" }));
     expect(await screen.findByText("应用已启用。")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "停用" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("dialog", { name: "狐邮" })).getByRole("button", {
+          name: "停用",
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("removes only the management relationship", async () => {
     let applications = [application];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let deleteCalls = 0;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) => {
         if (init?.method === "DELETE") {
+          deleteCalls += 1;
           applications = [];
           return json({ appId, owned: false });
         }
@@ -160,8 +195,27 @@ describe("Mira ID application instance portal", () => {
 
     mountPortal({ path: "/account/applications", session: storedSession });
     expect(await screen.findByText("狐邮")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "移除" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看详情：狐邮" }));
+    let detailDialog = await screen.findByRole("dialog", { name: "狐邮" });
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "移除" }));
+    const dialog = await screen.findByRole("dialog", { name: "移除“狐邮”？" });
+    expect(deleteCalls).toBe(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog", { name: "移除“狐邮”？" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "狐邮" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看详情：狐邮" })).toBeInTheDocument();
+    expect(deleteCalls).toBe(0);
+
+    detailDialog = screen.getByRole("dialog", { name: "狐邮" });
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "移除" }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "移除“狐邮”？" })).getByRole("button", {
+        name: "确认移除",
+      }),
+    );
     await waitFor(() => expect(screen.queryByText("狐邮")).not.toBeInTheDocument());
     expect(await screen.findByText("已移除应用管理关系。")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(deleteCalls).toBe(1);
   });
 });

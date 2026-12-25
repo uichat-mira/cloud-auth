@@ -2,15 +2,19 @@ import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   CLOUD_GUANLAN_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
+  CLOUD_RELAY_TRANSPORT_AUDIENCE,
+  CLOUD_WHO_YOU_AUDIENCE,
   GUANLAN_READ_SCOPE,
   GUANLAN_WRITE_SCOPE,
+  RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
+  WHOYOU_READ_SCOPE,
   guanlanRequestedScopesSchema,
   guanlanServiceCredentialClaimsSchema,
+  relayServiceCredentialClaimsSchema,
+  serviceCredentialClaimsSchema,
   serviceCredentialRequestSchema,
-  shiyanServiceCredentialClaimsSchema,
+  whoYouServiceCredentialClaimsSchema,
 } from "@uichat-mira/cloud-auth-contracts";
 import {
   ServiceCredentialIssuanceError,
@@ -116,24 +120,34 @@ describe("Guanlan audience contract", () => {
   });
 
   it("keeps Guanlan claims isolated from the existing audiences", () => {
-    // A consumer_id on the Shiyan contract is unexpected and must be rejected.
-    expect(
-      shiyanServiceCredentialClaimsSchema.safeParse({
-        ...guanlanClaims(),
-        aud: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
-      }).success,
-    ).toBe(false);
+    // A Guanlan credential is not valid under another audience's contract.
+    expect(guanlanServiceCredentialClaimsSchema.safeParse(guanlanClaims()).success).toBe(true);
+    expect(relayServiceCredentialClaimsSchema.safeParse(guanlanClaims()).success).toBe(false);
+    expect(whoYouServiceCredentialClaimsSchema.safeParse(guanlanClaims()).success).toBe(false);
+
     // The Guanlan contract does not accept another service's scope or audience.
-    expect(
-      guanlanServiceCredentialClaimsSchema.safeParse({
-        ...guanlanClaims(),
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
-      }).success,
-    ).toBe(false);
+    for (const scope of [[RELAY_TRANSPORT_SCOPE], [WHOYOU_READ_SCOPE], ["shiyan:authenticate"]]) {
+      expect(
+        guanlanServiceCredentialClaimsSchema.safeParse({ ...guanlanClaims(), scope }).success,
+      ).toBe(false);
+    }
+    for (const aud of [CLOUD_RELAY_TRANSPORT_AUDIENCE, CLOUD_WHO_YOU_AUDIENCE, "mira:cloud-shiyan"]) {
+      expect(guanlanServiceCredentialClaimsSchema.safeParse({ ...guanlanClaims(), aud }).success).toBe(
+        false,
+      );
+    }
     expect(
       guanlanServiceCredentialClaimsSchema.safeParse({ ...guanlanClaims(), account_id: ACCOUNT_ID })
         .success,
+    ).toBe(false);
+
+    // Retired Shiyan claims are rejected by the canonical union as well.
+    expect(
+      serviceCredentialClaimsSchema.safeParse({
+        ...guanlanClaims(),
+        aud: "mira:cloud-shiyan",
+        scope: ["shiyan:authenticate"],
+      }).success,
     ).toBe(false);
   });
 });
@@ -172,6 +186,17 @@ describe("Guanlan issuance request contract", () => {
       { audience: CLOUD_GUANLAN_AUDIENCE, accountId: ACCOUNT_ID },
       { audience: CLOUD_GUANLAN_AUDIENCE, deviceId: DEVICE_ID },
       { audience: CLOUD_GUANLAN_AUDIENCE, relay: { room: "room-1", role: "client" } },
+    ]) {
+      expect(serviceCredentialRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+
+  it("rejects retired Shiyan and non-request named audiences", () => {
+    for (const body of [
+      { audience: "mira:cloud-shiyan" },
+      { audience: "mira:cloud-shiyan", scope: ["shiyan:authenticate"] },
+      { audience: "mira:service:shiyan" },
+      { audience: CLOUD_WHO_YOU_AUDIENCE },
     ]) {
       expect(serviceCredentialRequestSchema.safeParse(body).success).toBe(false);
     }
@@ -233,8 +258,25 @@ describe("Guanlan signing", () => {
           { privateKey, keyId: "cloud-auth-2026-11" },
           {
             ...baseInput(),
-            audience: CLOUD_SHIYAN_AUDIENCE,
-            scope: [SHIYAN_AUTHENTICATE_SCOPE],
+            audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+            scope: [RELAY_TRANSPORT_SCOPE],
+            relay: { room: "room-1", role: "client" },
+          },
+        ),
+      "INVALID_INPUT",
+    );
+  });
+
+  it("refuses to issue retired Shiyan named-audience credentials", () => {
+    expectIssuanceError(
+      () =>
+        issueServiceCredential(
+          { privateKey, keyId: "cloud-auth-2026-11", now: () => FIXED_NOW },
+          {
+            accountId: ACCOUNT_ID,
+            deviceId: DEVICE_ID,
+            audience: "mira:cloud-shiyan",
+            scope: ["shiyan:authenticate"],
           },
         ),
       "INVALID_INPUT",

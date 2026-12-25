@@ -66,7 +66,9 @@ describe("maintainer admin CLI", () => {
       .toEqual([{client_id:"test-app-web",management_key_hash:"historical-digest-fixture",disabled_at:null}]);
     expect(after.db.prepare("SELECT COUNT(*) AS n FROM service_registrations").get()).toEqual({n:0});
     after.db.close();
-  });
+    // Each command spawns a tsx CLI subprocess; six spawns exceed the default
+    // 5s timeout whenever the machine is busy, so state the real budget.
+  }, 30_000);
 
 });
 

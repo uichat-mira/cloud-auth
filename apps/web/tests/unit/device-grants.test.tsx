@@ -218,9 +218,10 @@ describe("Device and Host grants card", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "撤销授权" }));
     expect(calls).toHaveLength(0);
-    expect(screen.getByText(/确定撤销/)).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: /撤销「.*」的授权？/ });
+    expect(within(dialog).getByText(/确定撤销/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认撤销" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("云端已撤销");
     expect(screen.getByRole("status")).toHaveTextContent("Portal 无法确认 Desktop 已立即断开");
@@ -233,6 +234,7 @@ describe("Device and Host grants card", () => {
     ]);
     expect(screen.getByText("已撤销")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "撤销授权" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("reloads authoritative state on a stale revision without blindly retrying", async () => {

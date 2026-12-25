@@ -1,9 +1,9 @@
 import { createPublicKey, generateKeyPairSync, type JsonWebKey } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  CLOUD_SHIYAN_AUDIENCE,
+  CLOUD_GUANLAN_AUDIENCE,
+  GUANLAN_READ_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   serviceCredentialJwksSchema,
 } from "@uichat-mira/cloud-auth-contracts";
 import { createServiceCredentialKeyRing } from "../../src/service-credentials/keyring.js";
@@ -157,8 +157,9 @@ describe("service credential key ring", () => {
     const input = {
       accountId: "account-1",
       deviceId: "device-1",
-      audience: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      audience: CLOUD_GUANLAN_AUDIENCE,
+      scope: [GUANLAN_READ_SCOPE],
+      consumerId: "account-1",
     } as const;
     const oldToken = issueServiceCredential(prePublished.signer, input);
     const nextToken = issueServiceCredential(switched.signer, input);
@@ -166,7 +167,7 @@ describe("service credential key ring", () => {
     const verify = (token: string, publicKeys: ReturnType<typeof toTrustedKeys>) =>
       verifyServiceCredential(token, {
         issuer: SERVICE_CREDENTIAL_ISSUER,
-        audience: CLOUD_SHIYAN_AUDIENCE,
+        audience: CLOUD_GUANLAN_AUDIENCE,
         publicKeys,
       });
 

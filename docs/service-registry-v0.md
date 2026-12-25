@@ -1,6 +1,8 @@
 # Mira ID service registry V0 (OPS-047)
 
 > **Historical / retired on dev (OPS-052, 2026-11-25).** These routes, management bearer and operator commands no longer exist in the current dev runtime. This document is preserved solely to explain historical migrations and the replaced contract. Use [Open Platform V1](open-platform-protocol-v1.md) instead. Production state is separate.
+>
+> **Schema cleanup (2026-12-25):** `packages/contracts/src/service-registry.ts` and `trusted-application.ts` (including `serviceDefinitionSchema`, `applicationEnrollmentSchema` and the hardcoded `cloud-shiyan` rules) as well as `registeredServiceClaimsSchema` have been **deleted from `@uichat-mira/cloud-auth-contracts`**. Any text below saying these schemas are exported or defining active audiences is historical only. See [生态服务接入与传输边界](open-platform-service-boundaries.md).
 
 ## Authority: legacy V0 operator path (unmanaged services only)
 
