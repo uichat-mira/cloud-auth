@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useId, useRef, type ReactNode, type SyntheticEvent } from "react";
 import { Button } from "@/components/ui/button";
 
 interface ConfirmDialogProps {
@@ -28,6 +28,8 @@ function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
 
   useEffect(() => {
     const element = dialog.current;
@@ -49,8 +51,8 @@ function ConfirmDialog({
     <dialog
       ref={dialog}
       className="cloud-dialog"
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby="confirm-dialog-description"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
       onCancel={handleCancel}
       onClick={(event) => {
         if (event.target !== event.currentTarget || busy) return;
@@ -67,8 +69,8 @@ function ConfirmDialog({
     >
       <div className="cloud-dialog-head">
         <div>
-          <h2 id="confirm-dialog-title">{title}</h2>
-          <p id="confirm-dialog-description" className="cloud-dialog-caption">
+          <h2 id={titleId}>{title}</h2>
+          <p id={descriptionId} className="cloud-dialog-caption">
             {description}
           </p>
         </div>

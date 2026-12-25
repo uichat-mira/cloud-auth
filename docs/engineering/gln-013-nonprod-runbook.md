@@ -114,6 +114,8 @@ sha256_12=16d0f84f9b97  expiresAt=2026-11-03T17:37:31.000Z
 
 ### 4.1 给下游（t9/t10）的取令牌方式：不依赖人工介入
 
+> **2026-12-25 更新**：`mira:cloud-shiyan` 命名受众已退役，下方 `--audience=mira:cloud-shiyan` 负例现在会在 Cloud Auth 签发端直接返回 `400 SERVICE_CREDENTIAL_INVALID_REQUEST`（不再产出 Shiyan 令牌）。若要在 Guanlan `/mcp` 验证“错误受众令牌”负例，请改用 Relay 传输票据或开放平台实例级凭据（`aud` 非 `mira:cloud-guanlan`）代替。本节其余内容为 2026-11-03 历史实测记录。
+
 `mint.mjs`（仓库外脚本，只读本机会话文件）就是唯一入口，任何人都可以在同一台机器上直接跑：
 
 ```bash

@@ -154,22 +154,11 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Scope dialog + revocation confirmation                             */
+/* Scope dialog                                                       */
 /* ------------------------------------------------------------------ */
 
 .cloud-grant-dialog {
   width: min(440px, calc(100vw - 32px));
-}
-
-.cloud-grant-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--mc-r-sm);
-  background: var(--mc-danger-bg);
-  color: var(--mc-danger-fg);
-  box-shadow: 0 0 0 0.5px var(--mc-danger-border);
 }
 
 .cloud-grant-editor-fieldset {
@@ -272,19 +261,6 @@
 .cloud-grant-editor-warning {
   margin: 0;
   color: var(--mc-danger-fg);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.cloud-grant-confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.cloud-grant-confirm-text {
-  margin: 0;
   font-size: 13px;
   line-height: 20px;
 }

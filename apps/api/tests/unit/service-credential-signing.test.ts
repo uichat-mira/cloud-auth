@@ -1,22 +1,26 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
+  GUANLAN_READ_SCOPE,
   RELAY_TRANSPORT_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   WHOYOU_MAIL_SEND_SCOPE,
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_READ_SCOPE,
+  serviceCredentialClaimsSchema,
+  serviceCredentialRequestSchema,
   type ServiceCredentialAudience,
 } from "@uichat-mira/cloud-auth-contracts";
 import {
   DEFAULT_SERVICE_CREDENTIAL_TTL_SECONDS,
   MAX_SERVICE_CREDENTIAL_TTL_SECONDS,
   ServiceCredentialIssuanceError,
+  ServiceCredentialVerificationError,
   issueServiceCredential,
+  verifyServiceCredential,
   type IssueServiceCredentialInput,
 } from "../../src/service-credentials/index.js";
 
@@ -43,17 +47,32 @@ function expectIssuanceError(
   throw new Error(`Expected ServiceCredentialIssuanceError ${code}`);
 }
 
-describe("service credential issuance", () => {
-  const { privateKey } = generateKeyPairSync("ed25519");
+function expectVerificationError(
+  action: () => unknown,
+  code: ServiceCredentialVerificationError["code"],
+): void {
+  try {
+    action();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ServiceCredentialVerificationError);
+    expect((error as ServiceCredentialVerificationError).code).toBe(code);
+    return;
+  }
+  throw new Error(`Expected ServiceCredentialVerificationError ${code}`);
+}
 
-  it("constructs canonical Shiyan claims with a strict EdDSA header", () => {
+describe("service credential issuance", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+
+  it("constructs canonical Relay claims with a strict EdDSA header", () => {
     const token = issueServiceCredential(
       { privateKey, keyId: "cloud-auth-2026-10", now: () => FIXED_NOW },
       {
         accountId: ACCOUNT_ID,
         deviceId: DEVICE_ID,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+        scope: [RELAY_TRANSPORT_SCOPE],
+        relay: { room: "room-7f3a", role: "client" },
       },
     );
 
@@ -68,8 +87,9 @@ describe("service credential issuance", () => {
       iss: SERVICE_CREDENTIAL_ISSUER,
       sub: ACCOUNT_ID,
       device_id: DEVICE_ID,
-      aud: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      aud: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+      scope: [RELAY_TRANSPORT_SCOPE],
+      relay: { room: "room-7f3a", role: "client" },
       iat: FIXED_NOW_SECONDS,
       nbf: FIXED_NOW_SECONDS,
       exp: FIXED_NOW_SECONDS + DEFAULT_SERVICE_CREDENTIAL_TTL_SECONDS,
@@ -106,8 +126,9 @@ describe("service credential issuance", () => {
       {
         accountId: ACCOUNT_ID,
         deviceId: DEVICE_ID,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+        scope: [RELAY_TRANSPORT_SCOPE],
+        relay: { room: "room-7f3a", role: "client" },
       },
     );
     expect(token.split(".")).toHaveLength(3);
@@ -117,8 +138,9 @@ describe("service credential issuance", () => {
     const input = {
       accountId: ACCOUNT_ID,
       deviceId: DEVICE_ID,
-      audience: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+      scope: [RELAY_TRANSPORT_SCOPE],
+      relay: { room: "room-1", role: "client" },
     } as const;
 
     for (const ttlSeconds of [0, -1, 1.5, MAX_SERVICE_CREDENTIAL_TTL_SECONDS + 1]) {
@@ -144,8 +166,9 @@ describe("service credential issuance", () => {
           {
             accountId: ACCOUNT_ID,
             deviceId: DEVICE_ID,
-            audience: CLOUD_SHIYAN_AUDIENCE,
-            scope: [SHIYAN_AUTHENTICATE_SCOPE],
+            audience: CLOUD_GUANLAN_AUDIENCE,
+            scope: [GUANLAN_READ_SCOPE],
+            consumerId: ACCOUNT_ID,
             relay: { room: "room-1", role: "client" },
           },
         ),
@@ -174,7 +197,7 @@ describe("service credential issuance", () => {
             accountId: ACCOUNT_ID,
             deviceId: DEVICE_ID,
             audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
-            scope: [SHIYAN_AUTHENTICATE_SCOPE],
+            scope: [GUANLAN_READ_SCOPE],
             relay: { room: "room-1", role: "client" },
           },
         ),
@@ -188,8 +211,8 @@ describe("service credential issuance", () => {
           {
             accountId: ACCOUNT_ID,
             deviceId: DEVICE_ID,
-            audience: "mira:unknown" as ServiceCredentialAudience,
-            scope: [SHIYAN_AUTHENTICATE_SCOPE],
+            audience: "mira:unknown" as unknown as ServiceCredentialAudience,
+            scope: [RELAY_TRANSPORT_SCOPE],
           },
         ),
       "INVALID_INPUT",
@@ -201,14 +224,16 @@ describe("service credential issuance", () => {
       {
         accountId: "",
         deviceId: DEVICE_ID,
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+        scope: [RELAY_TRANSPORT_SCOPE],
+        relay: { room: "room-1", role: "client" },
       },
       {
         accountId: ACCOUNT_ID,
         deviceId: "",
-        audience: CLOUD_SHIYAN_AUDIENCE,
-        scope: [SHIYAN_AUTHENTICATE_SCOPE],
+        audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+        scope: [RELAY_TRANSPORT_SCOPE],
+        relay: { room: "room-1", role: "client" },
       },
       {
         accountId: ACCOUNT_ID,
@@ -235,11 +260,77 @@ describe("service credential issuance", () => {
           {
             accountId: ACCOUNT_ID,
             deviceId: DEVICE_ID,
-            audience: CLOUD_SHIYAN_AUDIENCE,
-            scope: [SHIYAN_AUTHENTICATE_SCOPE],
+            audience: CLOUD_RELAY_TRANSPORT_AUDIENCE,
+            scope: [RELAY_TRANSPORT_SCOPE],
+            relay: { room: "room-1", role: "client" },
           },
         ),
       "INVALID_SIGNING_KEY",
+    );
+  });
+
+  it("refuses to issue or verify retired Shiyan named-audience credentials", () => {
+    const legacyClaims = {
+      iss: SERVICE_CREDENTIAL_ISSUER,
+      sub: ACCOUNT_ID,
+      device_id: DEVICE_ID,
+      aud: "mira:cloud-shiyan",
+      scope: ["shiyan:authenticate"],
+      iat: FIXED_NOW_SECONDS,
+      nbf: FIXED_NOW_SECONDS,
+      exp: FIXED_NOW_SECONDS + DEFAULT_SERVICE_CREDENTIAL_TTL_SECONDS,
+    };
+
+    expect(serviceCredentialRequestSchema.safeParse({ audience: "mira:cloud-shiyan" }).success).toBe(
+      false,
+    );
+    expect(serviceCredentialClaimsSchema.safeParse(legacyClaims).success).toBe(false);
+
+    expectIssuanceError(
+      () =>
+        issueServiceCredential(
+          { privateKey, keyId: "key-1", now: () => FIXED_NOW },
+          {
+            accountId: ACCOUNT_ID,
+            deviceId: DEVICE_ID,
+            audience: "mira:cloud-shiyan",
+            scope: ["shiyan:authenticate"],
+          },
+        ),
+      "INVALID_INPUT",
+    );
+
+    // A hand-signed legacy Shiyan JWT signed by a trusted key is still rejected.
+    const headerSegment = Buffer.from(
+      JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "key-1" }),
+    ).toString("base64url");
+    const payloadSegment = Buffer.from(JSON.stringify(legacyClaims)).toString("base64url");
+    const signingInput = `${headerSegment}.${payloadSegment}`;
+    const signature = sign(null, Buffer.from(signingInput, "ascii"), privateKey).toString(
+      "base64url",
+    );
+    const token = `${signingInput}.${signature}`;
+    const publicKeys = new Map([["key-1", publicKey]]);
+
+    expectVerificationError(
+      () =>
+        verifyServiceCredential(token, {
+          issuer: SERVICE_CREDENTIAL_ISSUER,
+          audience: CLOUD_GUANLAN_AUDIENCE,
+          publicKeys,
+          now: () => FIXED_NOW,
+        }),
+      "INVALID_CLAIMS",
+    );
+    expectVerificationError(
+      () =>
+        verifyServiceCredential(token, {
+          issuer: SERVICE_CREDENTIAL_ISSUER,
+          audience: "mira:cloud-shiyan" as unknown as ServiceCredentialAudience,
+          publicKeys,
+          now: () => FIXED_NOW,
+        }),
+      "INVALID_VERIFIER_CONFIG",
     );
   });
 });
@@ -439,8 +530,9 @@ describe("Who You service credential issuance", () => {
         issueServiceCredential(config, {
           accountId: ACCOUNT_ID,
           deviceId: DEVICE_ID,
-          audience: CLOUD_SHIYAN_AUDIENCE,
-          scope: [SHIYAN_AUTHENTICATE_SCOPE],
+          audience: CLOUD_GUANLAN_AUDIENCE,
+          scope: [GUANLAN_READ_SCOPE],
+          consumerId: ACCOUNT_ID,
           confirmation,
         }),
       "INVALID_INPUT",

@@ -1,21 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
+  CLOUD_GUANLAN_AUDIENCE,
   CLOUD_WHO_YOU_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
+  GUANLAN_READ_SCOPE,
   WHOYOU_MAIL_WRITE_SCOPE,
   WHOYOU_READ_SCOPE,
   issuedServiceCredentialSchema,
+  serviceCredentialAudienceSchema,
   serviceCredentialErrorEnvelopeSchema,
   serviceCredentialJwksSchema,
   serviceCredentialRequestSchema,
+  serviceCredentialScopeSchema,
 } from "@uichat-mira/cloud-auth-contracts";
 
 describe("service credential HTTP contract", () => {
-  it("accepts only an explicit audience and the Relay transport context", () => {
+  it("accepts only supported explicit audiences and the Relay transport context", () => {
     expect(
-      serviceCredentialRequestSchema.parse({ audience: CLOUD_SHIYAN_AUDIENCE }),
-    ).toEqual({ audience: CLOUD_SHIYAN_AUDIENCE });
+      serviceCredentialRequestSchema.parse({ audience: CLOUD_GUANLAN_AUDIENCE }),
+    ).toEqual({ audience: CLOUD_GUANLAN_AUDIENCE });
+
+    expect(
+      serviceCredentialRequestSchema.parse({
+        audience: CLOUD_GUANLAN_AUDIENCE,
+        scopes: [GUANLAN_READ_SCOPE],
+      }),
+    ).toEqual({ audience: CLOUD_GUANLAN_AUDIENCE, scopes: [GUANLAN_READ_SCOPE] });
 
     expect(
       serviceCredentialRequestSchema.parse({
@@ -30,23 +40,32 @@ describe("service credential HTTP contract", () => {
     for (const body of [
       {},
       { audience: "mira:unknown" },
+      { audience: "mira:service:mail" },
+      { audience: "mira:cloud-shiyan" },
       { audience: CLOUD_RELAY_TRANSPORT_AUDIENCE },
-      { audience: CLOUD_SHIYAN_AUDIENCE, relay: { room: "room-1", role: "client" } },
-      { audience: CLOUD_SHIYAN_AUDIENCE, accountId: "account-1" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, deviceId: "device-1" },
-      { audience: CLOUD_SHIYAN_AUDIENCE, scope: ["shiyan:authenticate"] },
-      { audience: CLOUD_SHIYAN_AUDIENCE, kid: "key-1" },
+      { audience: "mira:cloud-shiyan", relay: { room: "room-1", role: "client" } },
+      { audience: "mira:cloud-shiyan", accountId: "account-1" },
+      { audience: "mira:cloud-shiyan", deviceId: "device-1" },
+      { audience: "mira:cloud-shiyan", scope: ["shiyan:authenticate"] },
+      { audience: "mira:cloud-shiyan", scopes: ["shiyan:authenticate"] },
+      { audience: "mira:cloud-shiyan", kid: "key-1" },
+      { audience: "https://shiyan.example.com/api" },
       { audience: CLOUD_RELAY_TRANSPORT_AUDIENCE, relay: { room: "room-1", role: "owner" } },
     ]) {
       expect(serviceCredentialRequestSchema.safeParse(body).success).toBe(false);
     }
+
+    expect(serviceCredentialAudienceSchema.safeParse("mira:cloud-shiyan").success).toBe(false);
+    expect(serviceCredentialAudienceSchema.safeParse("mira:service:mail").success).toBe(false);
+    expect(serviceCredentialScopeSchema.safeParse("shiyan:authenticate").success).toBe(false);
+    expect(serviceCredentialScopeSchema.safeParse("service:mail").success).toBe(false);
   });
 
   it("keeps the issuance response free of Cloud Session material", () => {
     const response = {
       token: "header.payload.signature",
       tokenType: "Bearer",
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
       expiresAt: "2026-10-24T10:05:00.000Z",
     };
     expect(issuedServiceCredentialSchema.parse(response)).toEqual(response);
@@ -55,6 +74,7 @@ describe("service credential HTTP contract", () => {
       { ...response, sessionToken: "mcs_v1.id.secret" },
       { ...response, tokenType: "Session" },
       { ...response, audience: "mira:unknown" },
+      { ...response, audience: "mira:cloud-shiyan" },
       { ...response, expiresAt: "tomorrow" },
       { ...response, accountId: "account-1" },
     ]) {

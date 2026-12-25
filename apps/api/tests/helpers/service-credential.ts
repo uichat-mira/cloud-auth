@@ -6,7 +6,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   CLOUD_GUANLAN_AUDIENCE,
   CLOUD_RELAY_TRANSPORT_AUDIENCE,
-  CLOUD_SHIYAN_AUDIENCE,
   SERVICE_CREDENTIAL_ISSUER,
 } from "@uichat-mira/cloud-auth-contracts";
 import type { ServiceCredentialKeyMaterialConfig } from "../../src/service-credentials/keyring.js";
@@ -77,16 +76,6 @@ export function guanlanVerifier(
   return {
     issuer: SERVICE_CREDENTIAL_ISSUER,
     audience: CLOUD_GUANLAN_AUDIENCE,
-    publicKeys: trustedServiceCredentialKeys(context),
-  };
-}
-
-export function shiyanVerifier(
-  context: TestServiceCredentialContext,
-): ServiceCredentialVerifierConfig {
-  return {
-    issuer: SERVICE_CREDENTIAL_ISSUER,
-    audience: CLOUD_SHIYAN_AUDIENCE,
     publicKeys: trustedServiceCredentialKeys(context),
   };
 }
