@@ -195,9 +195,12 @@ for (const viewport of viewports) {
         const servicesRail = page.getByRole("navigation", { name: "账户分区" });
         await servicesRail.getByRole("link", { name: "关联服务" }).click();
         await page.getByRole("heading", { level: 1, name: "关联服务" }).waitFor();
-        await page.getByText("Cloud Shiyan").waitFor();
-        await page.getByText("Hosted Relay").waitFor();
-        expect(await page.getByText("尚未接入", { exact: true }).count()).toBe(2);
+        const miraServices = page.getByRole("region", { name: "Mira 服务" });
+        await miraServices.getByText("Cloud Agent · 烤派", { exact: true }).waitFor();
+        await miraServices.getByText("DC 控制台", { exact: true }).waitFor();
+        expect(await page.getByText("Cloud Shiyan", { exact: true }).count()).toBe(0);
+        expect(await page.getByText("Hosted Relay", { exact: true }).count()).toBe(0);
+        expect(await miraServices.getByText("尚未接入", { exact: true }).count()).toBe(0);
         await expectNoHorizontalOverflow(page);
         await screenshot(page, "services", viewport.name);
 

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
+import { PageHead } from "@/components/ui/page-head";
+import { Section, SectionHead } from "@/components/ui/section";
+import { ApplicationBrandIcon } from "@/components/application-brand-icon";
+import { ApplicationDetailDialog } from "@/components/application-detail-dialog";
 import { useAuthSession } from "@/lib/auth/context";
 import {
   ApplicationRequestError,
@@ -24,32 +31,6 @@ const errorMessage = (error: unknown) => {
   return "请求未完成，请刷新应用列表确认状态后重试。";
 };
 
-function ApplicationBrandIcon({
-  appId,
-  name,
-  iconUrl,
-}: {
-  appId: string;
-  name: string;
-  iconUrl?: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <span className="cloud-application-icon" aria-hidden="true">
-      {Array.from(name)[0]}
-      {iconUrl && !failed ? (
-        <img
-          src={"/v1/application-brand/" + encodeURIComponent(appId)}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-        />
-      ) : null}
-    </span>
-  );
-}
-
 export function ApplicationsPage() {
   const { account } = useAuthSession();
   return <ApplicationsForAccount key={account?.id ?? "none"} />;
@@ -67,9 +48,20 @@ function ApplicationsForAccount() {
   const [origin, setOrigin] = useState("");
   const [appId, setAppId] = useState("");
   const [appSecret, setAppSecret] = useState("");
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    kind: "disable" | "remove";
+    appId: string;
+    name: string;
+  } | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const generation = useRef(0);
+
+  // Derived from catalog so status changes refresh the open dialog in place,
+  // and removing an app closes its detail dialog automatically.
+  const selectedApp =
+    catalog?.applications.find((application) => application.appId === selectedAppId) ?? null;
 
   useEffect(() => {
     mounted.current = true;
@@ -173,15 +165,8 @@ function ApplicationsForAccount() {
     }
   }
 
-  async function changeStatus(id: string, name: string, disabled: boolean) {
-    if (
-      busy ||
-      (disabled &&
-        !window.confirm(
-          "停用“" + name + "”？现有应用登录与服务授权将撤销，重新启用后需要用户主动登录。",
-        ))
-    )
-      return;
+  async function changeStatus(id: string, disabled: boolean) {
+    if (busy) return;
     const token = getSessionToken();
     if (!token) return;
     setBusy(true);
@@ -202,13 +187,8 @@ function ApplicationsForAccount() {
     }
   }
 
-  async function remove(appIdToRemove: string, name: string) {
-    if (
-      busy ||
-      !window.confirm("从“我的应用”移除“" + name + "”？这不会自动撤销你对该服务的使用授权。")
-    ) {
-      return;
-    }
+  async function remove(appIdToRemove: string) {
+    if (busy) return;
     const token = getSessionToken();
     if (!token) return;
     setBusy(true);
@@ -230,23 +210,22 @@ function ApplicationsForAccount() {
     }
   }
 
-  async function copy(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice(label + " 已复制。");
-    } catch {
-      setNotice("无法自动复制，请手动选择并复制。");
+  function requestStatusChange(appIdToChange: string, name: string, disabled: boolean) {
+    if (busy) return;
+    if (disabled) {
+      setPendingConfirm({ kind: "disable", appId: appIdToChange, name });
+      return;
     }
+    void changeStatus(appIdToChange, false);
   }
 
   return (
     <section className="console-page">
-      <header className="console-page-head">
-        <h1 tabIndex={-1}>我的应用</h1>
-        <p className="console-page-caption">
-          登记你控制的应用实例。只需要应用地址、APP_ID 和 AppSecret，其余信息由 Mira ID 自动读取。
-        </p>
-      </header>
+      <PageHead
+        id="applications-page-heading"
+        title="我的应用"
+        caption="登记你控制的应用实例。只需要应用地址、APP_ID 和 AppSecret，其余信息由 Mira ID 自动读取。"
+      />
 
       {error ? (
         <p role="alert" className="cloud-notice">
@@ -259,23 +238,27 @@ function ApplicationsForAccount() {
         </p>
       ) : null}
 
-      <section className="console-section" aria-labelledby="application-list">
-        <div className="console-section-head">
-          <div>
-            <h2 id="application-list">应用实例</h2>
-            <p className="console-section-caption">
-              “我的应用”是管理关系，不等于“关联服务”的使用授权。
-            </p>
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void refresh()}>
-              刷新
-            </Button>
-            <Button type="button" disabled={busy} onClick={openRegister}>
-              登记应用
-            </Button>
-          </div>
-        </div>
+      <Section labelledBy="application-list">
+        <SectionHead
+          id="application-list"
+          title="应用实例"
+          caption="“我的应用”是管理关系，不等于“关联服务”的使用授权。点击卡片查看完整详情与管理操作。"
+          action={
+            <div className="flex gap-2 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void refresh()}
+              >
+                刷新
+              </Button>
+              <Button type="button" disabled={busy} onClick={openRegister}>
+                登记应用
+              </Button>
+            </div>
+          }
+        />
 
         {!catalog ? (
           <p className="console-section-caption">{error ? "无法加载应用。" : "正在加载应用…"}</p>
@@ -283,129 +266,91 @@ function ApplicationsForAccount() {
           <p className="console-section-caption">尚未登记应用。</p>
         ) : null}
 
-        {catalog?.applications.map((application) => (
-          <section
-            key={application.appId}
-            className="cloud-application-group"
-            aria-label={"应用实例 " + application.manifest.name + " " + application.appId}
-          >
-            <div className="cloud-application-group-head">
-              <div className="cloud-application-identity">
-                <ApplicationBrandIcon
-                  key={
-                    application.updatedAt +
-                    ":" +
-                    iconRefresh +
-                    ":" +
-                    (application.manifest.iconUrl ?? "")
-                  }
-                  appId={application.appId}
-                  name={application.manifest.name}
-                  {...(application.manifest.iconUrl
-                    ? { iconUrl: application.manifest.iconUrl }
-                    : {})}
-                />
-                <div className="min-w-0">
-                  <h3>{application.manifest.name}</h3>
-                  {application.manifest.description ? (
-                    <p className="console-section-caption">{application.manifest.description}</p>
-                  ) : null}
-                  <p className="console-section-caption">
-                    <a
-                      className="console-section-link"
-                      href={application.manifest.homeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      访问应用
-                    </a>
-                    {" · "}
-                    {application.disabledAt ? "已停用" : "已启用"}
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    void changeStatus(
-                      application.appId,
-                      application.manifest.name,
-                      !application.disabledAt,
-                    )
-                  }
+        {catalog && catalog.applications.length > 0 ? (
+          <div className="application-card-grid">
+            {catalog.applications.map((application) => {
+              const iconKey =
+                application.updatedAt +
+                ":" +
+                iconRefresh +
+                ":" +
+                (application.manifest.iconUrl ?? "");
+              const serviceCount = application.manifest.services.length;
+              return (
+                <Card
+                  key={application.appId}
+                  className="application-card"
+                  data-app-id={application.appId}
+                  data-status={application.disabledAt ? "disabled" : "enabled"}
                 >
-                  {application.disabledAt ? "启用" : "停用"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void remove(application.appId, application.manifest.name)}
-                >
-                  移除
-                </Button>
-              </div>
-            </div>
-            <dl className="console-facts">
-              <div>
-                <dt>应用地址</dt>
-                <dd className="break-all">{application.origin}</dd>
-              </div>
-              <div>
-                <dt>APP_ID</dt>
-                <dd className="break-all">
-                  {application.appId}{" "}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void copy(application.appId, "APP_ID")}
+                  <button
+                    type="button"
+                    className="application-card-open"
+                    aria-label={"查看详情：" + application.manifest.name}
+                    onClick={() => setSelectedAppId(application.appId)}
                   >
-                    复制
-                  </Button>
-                </dd>
-              </div>
-              <div>
-                <dt>Project ID</dt>
-                <dd>{application.manifest.projectId}</dd>
-              </div>
-              <div>
-                <dt>Manifest 版本</dt>
-                <dd>{application.manifest.manifestRevision}</dd>
-              </div>
-              <div>
-                <dt>OAuth 回调</dt>
-                <dd className="break-all">{application.manifest.oauth.redirectUris.join("、")}</dd>
-              </div>
-            </dl>
-            <h4 className="font-medium text-sm mt-3">自动发现的服务</h4>
-            {!application.manifest.services.length ? (
-              <p className="console-section-caption">这个实例当前没有声明服务。</p>
-            ) : (
-              <div className="cloud-application-service-list">
-                {application.manifest.services.map((service) => (
-                  <div className="cloud-service-row" key={service.serviceId}>
-                    <div className="cloud-service-row-head">
-                      <span className="cloud-service-name">{service.name}</span>
-                      <span className="cloud-service-pill">{service.type}</span>
-                    </div>
-                    {service.description ? (
-                      <p className="cloud-service-description">{service.description}</p>
-                    ) : null}
-                    <p className="cloud-service-detail break-all">
-                      {service.protocol.name} · {service.protocol.version} ·{" "}
-                      {service.protocol.endpoint}
-                    </p>
-                    <p className="cloud-service-detail break-all">{service.resource}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        ))}
-      </section>
+                    <span className="application-card-top">
+                      <ApplicationBrandIcon
+                        key={iconKey}
+                        appId={application.appId}
+                        name={application.manifest.name}
+                        {...(application.manifest.iconUrl
+                          ? { iconUrl: application.manifest.iconUrl }
+                          : {})}
+                      />
+                      <span className="application-card-title-group">
+                        <span className="application-card-name-row">
+                          <span className="application-card-name" title={application.manifest.name}>
+                            {application.manifest.name}
+                          </span>
+                          <Badge tone={application.disabledAt ? "neutral" : "success"}>
+                            {application.disabledAt ? "已停用" : "已启用"}
+                          </Badge>
+                        </span>
+                        <span className="application-card-origin" title={application.origin}>
+                          {application.origin}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="application-card-description">
+                      {application.manifest.description || "暂无应用描述"}
+                    </span>
+                    <span className="application-card-meta">
+                      <span>{serviceCount > 0 ? `${serviceCount} 个服务` : "未声明服务"}</span>
+                      <span className="application-card-more">详情 →</span>
+                    </span>
+                  </button>
+                </Card>
+              );
+            })}
+          </div>
+        ) : null}
+      </Section>
+
+      {selectedApp ? (
+        <ApplicationDetailDialog
+          application={selectedApp}
+          iconKey={
+            selectedApp.updatedAt + ":" + iconRefresh + ":" + (selectedApp.manifest.iconUrl ?? "")
+          }
+          busy={busy}
+          onClose={() => setSelectedAppId(null)}
+          onToggleStatus={() =>
+            requestStatusChange(
+              selectedApp.appId,
+              selectedApp.manifest.name,
+              !selectedApp.disabledAt,
+            )
+          }
+          onRemove={() =>
+            setPendingConfirm({
+              kind: "remove",
+              appId: selectedApp.appId,
+              name: selectedApp.manifest.name,
+            })
+          }
+        />
+      ) : null}
 
       <dialog
         ref={dialogRef}
@@ -481,6 +426,30 @@ function ApplicationsForAccount() {
           </div>
         </form>
       </dialog>
+
+      {pendingConfirm ? (
+        <ConfirmDialog
+          title={
+            pendingConfirm.kind === "disable"
+              ? `停用“${pendingConfirm.name}”？`
+              : `移除“${pendingConfirm.name}”？`
+          }
+          description={
+            pendingConfirm.kind === "disable"
+              ? "现有应用登录与服务授权将撤销，重新启用后需要用户主动登录。确定停用？"
+              : "从“我的应用”移除后，不会自动撤销你对该服务的使用授权。确定移除？"
+          }
+          confirmLabel={pendingConfirm.kind === "disable" ? "确认停用" : "确认移除"}
+          tone="destructive"
+          onCancel={() => setPendingConfirm(null)}
+          onConfirm={() => {
+            const target = pendingConfirm;
+            setPendingConfirm(null);
+            if (target.kind === "disable") void changeStatus(target.appId, true);
+            else void remove(target.appId);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

@@ -9,13 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  CLOUD_SHIYAN_AUDIENCE,
+  CLOUD_GUANLAN_AUDIENCE,
   MIRA_DESKTOP_OAUTH_CLIENT_ID,
   MIRA_DESKTOP_OAUTH_REDIRECT_URI,
   MIRA_MOBILE_OAUTH_CLIENT_ID,
   MIRA_MOBILE_OAUTH_REDIRECT_URI,
+  GUANLAN_READ_SCOPE,
   SERVICE_CREDENTIAL_ISSUER,
-  SHIYAN_AUTHENTICATE_SCOPE,
   issuedCloudSessionSchema,
   issuedServiceCredentialSchema,
   serviceCredentialErrorEnvelopeSchema,
@@ -32,7 +32,10 @@ import {
   type TestOAuthContext,
   type TestOAuthOptions,
 } from "../helpers/oauth.js";
-import { createTestServiceCredentialKeyMaterial } from "../helpers/service-credential.js";
+import {
+  createTestServiceCredentialKeyMaterial,
+  setGuanlanRegistrationStatus,
+} from "../helpers/service-credential.js";
 
 const cleanup: string[] = [];
 const password = "correct horse battery staple";
@@ -176,28 +179,45 @@ describe("OAuth token exchange SQLite runtime", () => {
 
     expect(first.service.getSession(session.sessionToken).account.username).toBe("alice");
 
+    // The OAuth-exchanged session is device-bound and valid, but the retired
+    // Shiyan audience is rejected by request schema before issuance.
+    const retiredShiyan = await first.app.inject({
+      method: "POST",
+      url: "/v1/service-credentials",
+      headers: { authorization: `Bearer ${session.sessionToken}` },
+      payload: { audience: "mira:cloud-shiyan" },
+    });
+    expect(retiredShiyan.statusCode).toBe(400);
+    expect(
+      serviceCredentialErrorEnvelopeSchema.parse(retiredShiyan.json()).error.code,
+    ).toBe("SERVICE_CREDENTIAL_INVALID_REQUEST");
+    expect(retiredShiyan.json()).not.toHaveProperty("token");
+
+    setGuanlanRegistrationStatus(first.db, session.account.id, "delivered");
     const credentialResponse = await first.app.inject({
       method: "POST",
       url: "/v1/service-credentials",
       headers: { authorization: `Bearer ${session.sessionToken}` },
-      payload: { audience: CLOUD_SHIYAN_AUDIENCE },
+      payload: { audience: CLOUD_GUANLAN_AUDIENCE },
     });
     expect(credentialResponse.statusCode).toBe(200);
     const credential = issuedServiceCredentialSchema.parse(credentialResponse.json());
     const keyRing = first.keyRing!;
     const verified = verifyServiceCredential(credential.token, {
       issuer: SERVICE_CREDENTIAL_ISSUER,
-      audience: CLOUD_SHIYAN_AUDIENCE,
+      audience: CLOUD_GUANLAN_AUDIENCE,
       publicKeys: trustedKeys(keyRing),
     });
     expect(verified.claims).toMatchObject({
       sub: session.account.id,
       device_id: binding.device_id,
-      aud: CLOUD_SHIYAN_AUDIENCE,
-      scope: [SHIYAN_AUTHENTICATE_SCOPE],
+      aud: CLOUD_GUANLAN_AUDIENCE,
+      scope: [GUANLAN_READ_SCOPE],
+      consumer_id: session.account.id,
     });
     expect(Object.keys(verified.claims).sort()).toEqual([
       "aud",
+      "consumer_id",
       "device_id",
       "exp",
       "iat",
@@ -226,7 +246,7 @@ describe("OAuth token exchange SQLite runtime", () => {
       method: "POST",
       url: "/v1/service-credentials",
       headers: { authorization: `Bearer ${session.sessionToken}` },
-      payload: { audience: CLOUD_SHIYAN_AUDIENCE },
+      payload: { audience: CLOUD_GUANLAN_AUDIENCE },
     });
     expect(rejectedCredential.statusCode).toBe(401);
     expect(

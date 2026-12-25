@@ -1,5 +1,7 @@
 # GLN-013 · 非生产 Cloud Auth 实例与签发源准备
 
+> **历史记录提示（2026-12-25）**：本文记录的是 2026-11-03 的历史验证事实。此后 Shiyan 的 `mira:cloud-shiyan` 命名受众已退役，文中的 Shiyan 取令牌请求现返回 `400 SERVICE_CREDENTIAL_INVALID_REQUEST`；现行接入方式见 [生态服务接入与传输边界](../open-platform-service-boundaries.md)。
+
 > 用途：给 GLN-014/Guanlan 侧提供**非生产** Cloud Auth 签发源（本机或隔离实例），使 Guanlan 验证器与
 > JWKS 可取回、令牌可签出。**禁止**用生产 `cloud-auth.tomzlab.cn` 做联调。
 > 分支：`feat/gln-013-guanlan-consumer-credential`，基线 `origin/dev` `481767f`。

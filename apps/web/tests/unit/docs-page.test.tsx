@@ -21,7 +21,7 @@ describe("docs page", () => {
       }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/docs/open-platform-developer-guide");
-    expect(docsNav().getAllByRole("link")).toHaveLength(7);
+    expect(docsNav().getAllByRole("link")).toHaveLength(8);
     expect(docsNav().getByRole("link", { name: "开发指南" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -49,6 +49,11 @@ describe("docs page", () => {
       "href",
       "/docs/open-platform-service-credentials-v1",
     );
+    const boundaryLinks = screen.getAllByRole("link", { name: "服务接入与传输边界" });
+    expect(boundaryLinks.length).toBeGreaterThan(0);
+    for (const link of boundaryLinks) {
+      expect(link).toHaveAttribute("href", "/docs/open-platform-service-boundaries");
+    }
     expect(screen.getByRole("link", { name: "开放平台开发指南" })).toHaveAttribute(
       "href",
       "/docs/open-platform-developer-guide",
@@ -84,7 +89,7 @@ describe("docs page", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "文档不存在" }),
     ).toBeInTheDocument();
-    expect(docsNav().getAllByRole("link")).toHaveLength(7);
+    expect(docsNav().getAllByRole("link")).toHaveLength(8);
     expect(screen.getByRole("link", { name: "返回开发指南" })).toHaveAttribute(
       "href",
       "/docs/open-platform-developer-guide",

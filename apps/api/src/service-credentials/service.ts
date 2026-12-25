@@ -4,7 +4,6 @@ import {
   GUANLAN_READ_SCOPE,
   GUANLAN_WRITE_SCOPE,
   RELAY_TRANSPORT_SCOPE,
-  SHIYAN_AUTHENTICATE_SCOPE,
   type ApplicationServiceCredential,
   type ApplicationServiceResource,
   type ApplicationServiceScope,
@@ -52,7 +51,16 @@ function scopeForRequest(
       ? [GUANLAN_READ_SCOPE, GUANLAN_WRITE_SCOPE]
       : [GUANLAN_READ_SCOPE];
   }
-  return [SHIYAN_AUTHENTICATE_SCOPE];
+  // Exhaustive: a missing branch must never fall back to a privileged scope.
+  return unsupportedAudience(request);
+}
+
+function unsupportedAudience(_request: never): never {
+  throw new ServiceCredentialRequestError(
+    "SERVICE_CREDENTIAL_INVALID_REQUEST",
+    400,
+    "Unsupported service credential audience",
+  );
 }
 
 export class ServiceCredentialService {
