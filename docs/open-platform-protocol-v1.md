@@ -108,7 +108,7 @@ Accept: application/json
 - schemaVersion 是 Mira 应用声明协议版本；manifestRevision 是实例声明修订；protocol.version 是对应服务协议的版本，不能混用。MCP 示例采用截至 2026-11-25 的最新稳定官方版本 2026-07-28；新接入随官方稳定版本演进，既有 2025-11-25 消费链路仅属迁移兼容，不是新接入目标。
 - APP_ID 是 Mira 应用实例身份；OAuth client_id 是 OAuth 客户端身份，两者可以不同，必须由经过验证的登记记录建立唯一绑定。使用 HTTPS client_id URL 是 CIMD 候选，非现行 V0 支持项。
 - type 指服务类型；protocol 描述标准连接协议。`capabilities`、`toolGovernance`、`extensions` 是 Mira 外层声明字段，与 MCP 官方 capabilities.extensions、_meta 无关，不注入或改写 MCP 消息。服务内 `toolRefs` / `toolRef` 的值必须精确匹配该服务标准 `tools/list` 返回的 MCP tool name；其规范身份由外层上下文解析为 `(APP_ID, serviceId, MCP tool name)`。工具参数 schema、annotations、分页与能力发现以标准协议及服务实际响应为准，不在 Mira ID 复制 Tool Schema。外层治理信息见 §5.2。
-- `type` 与 `protocol.name` 只要求服务类型标识形状（小写字母开头，可含数字与连字符），**不设 `mcp` 白名单**。非 `mcp` 类型（例如 `agent`）当前也可以完成登记、出现在授权目录并按其 `resource` 取得短期凭据；这仅说明发现与凭据成立，不表示 Mira 解释或代理该类型自己的业务协议。除 `mcp` 外没有已冻结的类型语义；未知或非 MCP 类型不得被当作 MCP 服务做 discovery、`tools/list` 或 `tools/call`。该澄清不新增目录字段或错误码，也不改变 `schemaVersion` 与既有错误语义。
+- `type` 与 `protocol.name` 只要求服务类型标识形状（小写字母开头，可含数字与连字符），**不设 `mcp` 白名单**。非 `mcp` 类型（例如 `agent`）当前也可以完成登记、出现在授权目录并按其 `resource` 取得短期凭据；这仅说明发现与凭据成立，不表示 Mira 解释或代理该类型自己的业务协议。`agent` 在 §5.3 仅表示手机目录的服务类别，业务语义仍由应用定义；未知或非 MCP 类型不得被当作 MCP 服务做 discovery、`tools/list` 或 `tools/call`。该澄清不新增目录字段或错误码，也不改变 `schemaVersion` 与既有错误语义。
 - targets 只是实例声明的适用环境；消费端按支持的类型、协议版本、授权和本地能力治理取交集。未知类型可以显示元数据，不自动调用、不被当作 MCP。不要为尚未出现的类型规定实现。
 - 同一项目的第二个实例具有不同 origin、APP_ID、OAuth client_id、资源地址；服务的 local serviceId 可以相同。
 
@@ -228,6 +228,26 @@ Mira Runtime 的实际调用判断至少综合：账号/OAuth 与业务权限、
 `type` / `protocol` 不是 MCP 专属字段。已登记实例可以声明非 MCP 的 agent 型服务；Mira ID 只负责把它投影到授权目录并按精确 `resource` 签发短期凭据，不改写其 `type`、`protocol`、`endpoint`、`resource` 或 `scopes`。非 MCP 条目仍使用同一 canonical 身份 `APP_ID + serviceId + resource`，取票校验（`aud = resource`、grant 与当前声明及修订精确一致）与 MCP 服务完全相同。
 
 这不定义 agent 型服务的多轮会话、记忆或工具语义，也不代表 Mira 终端会调用它。MCP client 的 discovery、`tools/list`、`tools/call` 链路只消费 `type` 与 `protocol.name` 均为 `mcp` 的服务；其他类型只能作为元数据展示，除非未来工作项单独冻结其消费合同。
+
+#### 手机云端智能体目录
+
+通用登记接受多种服务。手机目录只返回当前账号有权使用的候选，手机再判断本机能否连接。三步各有独立依据。
+
+| 判断 | 依据 |
+| --- | --- |
+| 服务是否属于目录 | 已启用、已核验的实例。新声明要求 `type: "agent"`、`targets` 明确含 `mobile`、`protocol.name` 为非 MCP 的协议标识、`protocol.version` 非空且无首尾空白。入口和资源须满足登记时的同源约束。 |
+| 账号能否使用 | 当前账号对该实例服务的有效授权。登录即用的适用范围、存量过渡和撤销按[服务凭据 V1 §3.1](open-platform-service-credentials-v1.md)执行。登记人身份、品牌、能力描述和声明类型都不能单独授予使用权。 |
+| 手机能否连接 | 手机按随包适配支持的目标、协议名和版本匹配，再核对入口、精确资源和权限。遇到未知协议、版本不兼容或地址冲突，停止取票和业务请求，不试探其他协议。 |
+
+实例可只提供一项原生对话服务，无需对外提供 MCP。服务编号、协议名、scope 可以不同。协议路径、线程、事件、附件和可选操作由提供方与终端适配共同约定。目录顺序、应用名称、图标和域名不能代替服务绑定。手机的入口选择不改变账号授权。
+
+[可复用的服务声明样例](https://github.com/uichat-mira/cloud-auth/blob/dev/docs/examples/mobile-agent-services-v1.json)中，每个值是一个独立的 `services[]` 元素，示例使用保留域名。新协议名仅用于测试。
+
+| 样例 | 组合及预期 |
+| --- | --- |
+| `agentA`、`agentB` | 分别将单项声明放入两个不同 APP_ID 的同源清单。两项均获授权后可同时出现。撤销 A 再读目录，只剩 B，A 申请新票返回 404。 |
+| `legacy` | 来自 [cloud-pi 的实际生成函数](https://github.com/uichat-mira/cloud-pi/blob/80784000ad7d79f1a8096cb000a01f72b0270c1d/src/mira/conversation.mjs)，只替换了来源。仅供存量合同过渡，不能依靠复制声明获得免登。 |
+| `calendar`、`desktop`、`mcp` | 即使已获普通应用授权也不列入。将 `agentA.targets` 置空或省略同样不列入。纯网页实例的 `services: []` 没有候选。 |
 
 ## 6. 参考标准与边界
 

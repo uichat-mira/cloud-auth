@@ -2,6 +2,9 @@
 set -eu
 
 cd /opt/cloud-auth
+test -s deploy/mobile-agent-approvals.json
+MIRA_AUTH_MOBILE_AGENT_APPROVALS="$(cat deploy/mobile-agent-approvals.json)"
+export MIRA_AUTH_MOBILE_AGENT_APPROVALS
 mkdir -p data backups
 chmod 700 data backups
 
@@ -65,6 +68,16 @@ if docker compose -f docker-compose.prod.yml ps --status running --services 2>/d
   docker compose -f docker-compose.prod.yml exec -T \
     -e MIRA_AUTH_BACKUP_DIR="/backups/$stamp" \
     cloud-auth node scripts/backup.mjs
+  set -- "backups/$stamp/"*.backup.sqlite
+  test "$#" -eq 1 && test -s "$1" || exit 1
+  # Run the candidate against the read-only snapshot before replacing the live container.
+  docker run --rm --network none --read-only \
+    --mount "type=bind,src=$PWD/$1,dst=/data/auth.sqlite,readonly" \
+    -e MIRA_AUTH_MOBILE_AGENT_APPROVALS --entrypoint node mira-cloud-auth:prod \
+    scripts/check-mobile-approvals.mjs
+elif [ -s data/auth.sqlite ]; then
+  echo "No running production service available to snapshot" >&2
+  exit 1
 fi
 
 # The production service owns loopback port 8788. Stop the temporary test service first.
@@ -83,6 +96,9 @@ until curl -fsS http://127.0.0.1:8788/ready >/dev/null; do
   fi
   sleep 1
 done
+
+# Check the actual container environment and registration, without issuing a grant.
+docker compose -f docker-compose.prod.yml exec -T cloud-auth node scripts/check-mobile-approvals.mjs
 
 # A healthy login API is not proof that service credentials can be issued.
 # Verify the actual local Ed25519 public JWKS before exposing the new route.

@@ -36,6 +36,7 @@ COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY --from=build /app/packages/contracts/dist ./packages/contracts/dist
 COPY apps/api/migrations ./apps/api/migrations
 COPY apps/api/scripts ./apps/api/scripts
+COPY docs/examples/mobile-agent-services-v1.json ./docs/examples/mobile-agent-services-v1.json
 
 WORKDIR /app/apps/api
 RUN mkdir -p /data && chown -R node:node /data /app

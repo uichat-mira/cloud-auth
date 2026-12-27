@@ -21,6 +21,7 @@ import {
   type ServiceCredentialKeyRing,
 } from "../../src/service-credentials/keyring.js";
 import { ServiceCredentialService } from "../../src/service-credentials/service.js";
+import type { MobileAgentPolicy } from "../../src/application-services/mobile-agent-policy.js";
 import { createTestAuth, type TestAuthContext } from "./auth.js";
 
 export interface TestOAuthContext extends TestAuthContext {
@@ -36,6 +37,7 @@ export interface TestOAuthContext extends TestAuthContext {
 }
 
 export interface TestOAuthOptions {
+  mobileAgentPolicy?: MobileAgentPolicy;
   codeTtlSeconds?: number;
   sessionTtlSeconds?: number;
   hostLeaseSeconds?: number;
@@ -166,6 +168,7 @@ export function createTestOAuthContext(
     hostService,
     hostGrantService,
     oauthService,
+    ...(options.mobileAgentPolicy ? { mobileAgentPolicy: options.mobileAgentPolicy } : {}),
     ...(serviceCredentialService ? { serviceCredentialService } : {}),
   });
 
