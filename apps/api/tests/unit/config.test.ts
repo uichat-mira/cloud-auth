@@ -38,6 +38,14 @@ describe("loadConfig", () => {
     }).mobileAgentPolicy;
     expect([...loadConfig({}).mobileAgentPolicy.approvedApps()]).toEqual([]);
     expect([...read([item]).approvedApps()]).toEqual([item.appId]);
+    const approved = { ...service, targets: ["desktop", "mobile"], scopes: ["chat.send", "chat.read"] };
+    const policy = read([{ ...item, service: approved }]);
+    expect(policy.allowsAutomaticGrant(item, {
+      ...service, name: "Inbox", targets: ["mobile", "desktop"], scopes: ["chat.read", "chat.send"],
+    })).toBe(true);
+    expect(policy.allowsAutomaticGrant(item, {
+      ...service, name: "Inbox", targets: ["mobile", "desktop"], scopes: ["chat.read", "chat.Send"],
+    })).toBe(false);
     for (const input of [
       null, {}, [item, item], [{ ...item, wildcard: true }],
       [{ ...item, service: { ...service, resource: "https://b.example/api" } }],

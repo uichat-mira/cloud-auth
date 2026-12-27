@@ -21,11 +21,17 @@ const approvalsSchema = applicationManifestSchema.pick({ appId: true, projectId:
 
 type Authority = ReturnType<typeof authoritySchema.parse>;
 
+// Exact identifiers need a stable order independent of the host locale.
+function compareIdentifiers(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function fingerprint(projectId: string, service: Authority): string {
   const { serviceId, resource, scopes, type, protocol, targets } = service;
   return JSON.stringify([
-    projectId, serviceId, resource, [...scopes].sort(), type, protocol.name, protocol.version,
-    protocol.endpoint, targets?.slice().sort(),
+    projectId, serviceId, resource, scopes.toSorted(compareIdentifiers), type, protocol.name, protocol.version,
+    protocol.endpoint, targets?.toSorted(compareIdentifiers),
   ]);
 }
 
