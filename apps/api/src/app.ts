@@ -13,6 +13,7 @@ import type { OAuthService } from "./oauth/oauth-service.js";
 import { registerOAuthRoutes } from "./oauth/routes.js";
 import { registerServiceCredentialRoutes } from "./service-credentials/routes.js";
 import type { ServiceCredentialService } from "./service-credentials/service.js";
+import type { MobileAgentPolicy } from "./application-services/mobile-agent-policy.js";
 import { ApplicationServiceRepository } from "./application-services/repository.js";
 import { ApplicationServiceService } from "./application-services/service.js";
 import { registerApplicationServiceRoutes } from "./application-services/routes.js";
@@ -35,6 +36,7 @@ export interface BuildAppOptions {
   hostGrantService?: HostGrantService;
   oauthService?: OAuthService;
   serviceCredentialService?: ServiceCredentialService;
+  mobileAgentPolicy?: MobileAgentPolicy;
   applicationRegistrationTransport?: ApplicationRegistrationTransport;
   applicationIconTransport?: ApplicationIconTransport;
   logger?: boolean | object;
@@ -70,7 +72,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       app,
       options.authService,
       new ApplicationServiceService(
-        new ApplicationServiceRepository(options.db),
+        new ApplicationServiceRepository(options.db, options.mobileAgentPolicy),
         options.serviceCredentialService,
       ),
     );
