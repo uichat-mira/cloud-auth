@@ -44,7 +44,7 @@ application_service_grants(
 PRIMARY KEY (account_id, app_id, service_id)
 ```
 
-- `definition_json` 是登录时授权到的服务声明快照（scopes 已规范排序）。
+- `definition_json` 是账号获授权时的服务声明快照（scopes 已规范排序）。
 - `revision` 是账号 grant 修订，撤权或重新建立时递增；它是客户端缓存失效依据。
 - 声明本身没有独立 revision；使用实例 manifest 中的服务声明内容作精确指纹。
 - 本迁移从 017 起，避开 OPS-051 预留的 015/016。
@@ -94,24 +94,60 @@ Authorization: Bearer <Cloud Session>
 - 目录原样投影当前声明中的 `type`、`protocol`（`name` / `version` / `endpoint`）、`resource` 与 `scopes`；`type` / `protocol.name` 不要求为 `mcp`，服务端不按类型过滤、改写或补齐。非 MCP 条目与 MCP 条目使用同一 `APP_ID + serviceId + resource` 身份和同一套目录/取票规则。
 - 非 MCP 类型只表示可被发现、可按其精确 `resource` 取得短期凭据，不表示 Mira 理解或代理其业务协议，也不进入 MCP client 的 discovery、`tools/list`、`tools/call` 链路。
 
-### 3.1 云智能体自动发现（`/v1/cloud-agents`）
-
-云智能体（非 MCP、面向 mobile 的服务声明，典型如 cloud-pi 的 `conversation`）不需要用户再次登录应用授权。
-已登录 Mira ID 的账号读取云智能体目录时，Cloud Auth 会把所有已登记且启用实例中的这类声明幂等写入该账号的
-`application_service_grants`（同一账号多台终端共享同一 grant）。
+### 3.1 手机云端智能体目录（`/v1/cloud-agents`）
 
 ```http
 GET /v1/cloud-agents
 Authorization: Bearer <Cloud Session>
 ```
 
-- 响应 `Cache-Control: no-store`，格式 `{ "agents": [ ... ] }`，条目与 `/v1/application-services` 完全一致。
-- 每台接入 Cloud Auth 的 cloud-pi 实例各占一条；未接入、已禁用或仅面向 desktop 的实例不出现；MCP 服务
-  不进入云智能体目录，仍走应用登录 grant。
-- 用户显式 revoke 后，自动发现不会复活该账号的 tombstone；其它账号不受影响。manifest 修订变化时下一次
-  读取会刷新未撤销 grant 的 `revision`，旧 revision 取票返回 409。
-- 凭据仍通过 `POST /v1/application-services/{appId}/{serviceId}/credential` 按条目 `revision` 申请，无额外
-  授权步骤。
+响应 `Cache-Control: no-store`，格式为 `{ "agents": [ ... ] }`。条目复用 §3 的结构和排序。Cloud Session 只交给 Mira ID，服务仅接收自己的短期凭据。
+
+**发现。** 按[开放平台协议 §5.3](open-platform-protocol-v1.md)确认手机候选。以当前账号、`appId + serviceId + resource` 读取可用授权。通用目录仍能提供普通 OAuth 服务，手机目录不列出日历、纯网页、仅桌面或 MCP 服务。选择一个入口不能证明其他实例没有授权。
+
+**登录即用。** 此 GET 可能写入同一张 `application_service_grants` 表。仅对有独立平台依据的实例服务建立或刷新授权。依据必须约束 APP_ID、已核验来源、projectId、serviceId、精确 resource、type、protocol（含版本和入口）、targets 和完整 scopes。服务自报、持有登记权、其他账号的授权或复制旧声明均不构成依据。未经核准的新候选仅可使用当前账号已有且有效的授权。授权按账号隔离，多设备共用。
+
+**过渡。** 存量 `http/http/1` 仅在符合已盘点的精确核准合同且明确面向手机时可进入。通用 HTTP 声明形状不足以识别智能体。待新旧客户端兼容验证完成、提供方切换并验证当前账号授权及其他服务后，再移除对应过渡项。不能用旧登记清单倒退修订号。
+
+| 变化 | 读取目录和取票 |
+| --- | --- |
+| 重读相同声明 | 保持原授权及修订，不重复写入。 |
+| 已核准服务仅展示信息变化且整份清单升版 | 可在读取时刷新匹配的有效授权，递增账号授权修订。原清单上的其他服务仍独立核对。 |
+| 范围扩大或缩小、资源、协议、端点、适用终端或项目变化 | 不用目录刷新改写已有授权。即使新合同另获核准，原账号仍需通过正式授权流程接受变化。 |
+| 用户撤销 | 保留撤销记录。后续目录读取、清单升级和免登资格变化均不恢复授权。新票返回 404，已签离线票见 §5。 |
+
+`schemaVersion` 表示清单格式，`manifestRevision` 覆盖整份实例声明，`protocol.version` 由服务定义。取票时传原始 `resource`，将账号服务的 `revision` 原样传给 `expectedRevision`。遇 409 刷新并复核原绑定，禁止自动重放消息或工具请求。404 或明确撤销时停用旧绑定。清单升级可能令同实例未改动的 MCP 服务也返回 409，读取手机目录不会代它更新授权。
+
+#### Mira ID 运维核准
+
+用只读快照运行[存量盘点 SQL](https://github.com/uichat-mira/cloud-auth/blob/dev/apps/api/scripts/mobile-agent-inventory.sql)。例如在仓库根目录执行以下命令。
+
+```sh
+sqlite3 -readonly -header -csv "$SNAPSHOT" < apps/api/scripts/mobile-agent-inventory.sql
+```
+
+盘点按实例和当前声明列出核验来源、权限范围、未撤销与已撤销的记录数，不列出账号。未撤销包含可能已失效的历史授权。账本不区分授权来源，不能把盘点结果自动转换为免登名单。不要通过请求目录来盘点。上线前逐项核对存量实例，单独确认应保留免登的服务，尤其是旧 HTTP 合同。
+
+仅由 Mira ID 部署方设置 `MIRA_AUTH_MOBILE_AGENT_APPROVALS`，值为 JSON 数组。下面的测试示例与 §5.3 的 `agentA` 一致，假定 APP_ID 为 `app-sample-a`，项目为 `sample`。
+
+```json
+[
+  {
+    "appId": "app-sample-a",
+    "projectId": "sample",
+    "service": {
+      "serviceId": "inbox",
+      "type": "agent",
+      "protocol": { "name": "dialog", "version": "1", "endpoint": "https://a.example/api/inbox" },
+      "resource": "https://a.example/api",
+      "scopes": ["chat.send"],
+      "targets": ["mobile"]
+    }
+  }
+]
+```
+
+默认 `[]`。配置错误或同一实例服务重复核准会阻止启动。按协议和资源的完整地址比对，并复核登记来源。scopes 与 targets 的顺序不影响匹配。改动配置后重启进程。移除核准项停止后续自动授予和刷新，旧 HTTP 项退出手机目录。既有的账号授权仍按 §3 和 §5 管理，移除配置不能替代撤权。旧 HTTP 改为新协议时，即便保留原服务身份，旧授权仍须正式重授，不能仅靠切换配置完成迁移。
 
 ## 4. 短期凭据
 

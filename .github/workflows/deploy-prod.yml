@@ -25,10 +25,18 @@ jobs:
 
       - name: Build exact production image and guarded release bundle
         id: package
+        env:
+          MIRA_AUTH_MOBILE_AGENT_APPROVALS: ${{ vars.MIRA_AUTH_MOBILE_AGENT_APPROVALS }}
         shell: bash
         run: |
           set -euo pipefail
+          # Only reviewed public declarations. Never derive approvals from a manifest.
+          test -n "$MIRA_AUTH_MOBILE_AGENT_APPROVALS" || { echo "::error::Missing mobile approval policy"; exit 1; }
           docker build -t mira-cloud-auth:prod .
+          docker run --rm --network none -e MIRA_AUTH_MOBILE_AGENT_APPROVALS \
+            --entrypoint node mira-cloud-auth:prod --input-type=module -e \
+            'import {loadConfig} from "./dist/config.js"; loadConfig();'
+          printf '%s' "$MIRA_AUTH_MOBILE_AGENT_APPROVALS" > deploy/mobile-agent-approvals.json
           docker save mira-cloud-auth:prod | gzip -1 > mira-cloud-auth-prod-image.tar.gz
           gzip -t mira-cloud-auth-prod-image.tar.gz
           tar -czf cloud-auth-prod-bundle.tar.gz \
@@ -37,6 +45,7 @@ jobs:
             scripts/install-caddy-prod-route.sh \
             scripts/publish-web-artifact.sh \
             deploy/mira-cloud-auth-prod.caddy \
+            deploy/mobile-agent-approvals.json \
             mira-cloud-auth-prod-image.tar.gz
           echo "sha256=$(sha256sum cloud-auth-prod-bundle.tar.gz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -135,13 +144,19 @@ jobs:
               case "$previous" in
                 *[!0-9a-f]*|'') echo 'Invalid rollback SHA'; exit 1 ;;
               esac
-              docker tag mira-cloud-auth:prod "mira-cloud-auth:rollback-$previous"
+              # A failed preflight may have loaded the candidate tag already.
+              if ! docker image inspect "mira-cloud-auth:rollback-$previous" >/dev/null 2>&1; then
+                docker tag mira-cloud-auth:prod "mira-cloud-auth:rollback-$previous"
+              fi
+              echo "Previous release: $previous"
             fi
             tar -xzf "$staging/bundle.tar.gz" -C /opt/cloud-auth
             chmod +x /opt/cloud-auth/scripts/deploy-prod.sh \
               /opt/cloud-auth/scripts/install-caddy-prod-route.sh \
               /opt/cloud-auth/scripts/publish-web-artifact.sh
             /opt/cloud-auth/scripts/deploy-prod.sh
+            test "$(cat /opt/cloud-auth/.deployed-sha)" = "$DEPLOY_SHA"
+            echo "Verified deployed revision $DEPLOY_SHA"
 
       - name: Public production smoke when DNS is live
         shell: bash

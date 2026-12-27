@@ -55,14 +55,24 @@ export const applicationServiceCatalogSchema = z
   })
   .strict();
 
-/**
- * Mobile cloud-agent directory: enabled registered applications that declare
- * non-MCP mobile services. Entries reuse the exact instance-service catalog
- * shape so grants, revisions and credential issuance stay in one authority.
- */
+/** The wire shape alone never conveys a grant or verifies a legacy instance. */
+export function mobileAgentDeclarationKind(
+  service: Pick<ApplicationServiceCatalogEntry, "targets" | "type" | "protocol">,
+): "agent" | "http-v1" | null {
+  const { type, protocol, targets } = service;
+  if (!targets?.includes("mobile") || protocol.name === "mcp") return null;
+  if (!protocol.version.trim() || protocol.version !== protocol.version.trim()) return null;
+  if (type === "agent") return "agent";
+  if (type === "http" && protocol.name === "http" && protocol.version === "1") return "http-v1";
+  return null;
+}
+
 export const cloudAgentCatalogSchema = z
   .object({
-    agents: z.array(applicationServiceCatalogEntrySchema),
+    agents: z.array(applicationServiceCatalogEntrySchema.refine(
+      (entry) => mobileAgentDeclarationKind(entry) !== null,
+      "Expected a mobile agent or a platform-approved legacy HTTP service",
+    )),
   })
   .strict();
 
