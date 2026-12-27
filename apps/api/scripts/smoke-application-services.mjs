@@ -9,6 +9,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import samples from "../../../docs/examples/mobile-agent-services-v1.json" with { type: "json" };
 
 const directory = mkdtempSync(join(tmpdir(), "mira-instance-smoke-"));
 const portProbe = createServer();
@@ -55,8 +56,7 @@ async function login(username, password) {
 // browser authorization, OAuth transaction, grants, device-bound HTTP issuance,
 // JWKS and revoke below run against the packaged server, not mocked routes.
 // Public registration transport has its own OPS-048/053 cross-service tests.
-const manifest = id => {
-  const origin = "https://" + id + ".example";
+const manifest = (id, origin = "https://" + id + ".example") => {
   return { schemaVersion:"1", appId:id, projectId:"smoke-mail", name:"Smoke mail",
     homeUrl:origin+"/", manifestRevision:1,
     oauth:{clientId:origin+"/oauth-client",redirectUris:[origin+"/auth/callback"]},
@@ -65,6 +65,82 @@ const manifest = id => {
       protocol:{name:"mcp",version:"2026-07-28",endpoint:origin+"/mcp"},
       resource:origin+"/mcp",scopes:["mail.read"]}] };
 };
+function verifiedClaims(ticket, jwks) {
+  const [h,p,s]=ticket.token.split(".");
+  const header=JSON.parse(Buffer.from(h,"base64url")),claims=JSON.parse(Buffer.from(p,"base64url"));
+  const jwk=jwks.keys.find(k=>k.kid===header.kid);
+  assert.ok(verify(null,Buffer.from(h+"."+p),createPublicKey({key:jwk,format:"jwk"}),Buffer.from(s,"base64url")));
+  return claims;
+}
+
+// Keep the old HTTP service alongside an unapproved MCP service. The second
+// agent offers only dialog. All three declarations use the contract samples.
+function sampleApp(id, projectId, service, keepMail = false) {
+  const app = manifest(id, new URL(service.resource).origin);
+  return { ...app, projectId, name: id, services: keepMail ? [service, ...app.services] : [service] };
+}
+const legacy = sampleApp("smoke-legacy", "cloud-pi", samples.legacy, true);
+const modern = sampleApp("smoke-modern", "dialog", samples.agentB);
+const calendar = sampleApp("smoke-calendar", "calendar", samples.calendar);
+function approval({ appId, projectId }, { serviceId, resource, type, protocol, scopes, targets }) {
+  return { appId, projectId, service: { serviceId, resource, type, protocol, scopes, targets } };
+}
+env.MIRA_AUTH_MOBILE_AGENT_APPROVALS = JSON.stringify([
+  approval(legacy, samples.legacy), approval(modern, samples.agentB),
+]);
+
+async function smokeMobileAgents(session, jwks) {
+  const agents = async () => {
+    const res = await request("/v1/cloud-agents", session.sessionToken);
+    assert.equal(res.status, 200);
+    return (await res.json()).agents;
+  };
+  const db = new DatabaseSync(env.MIRA_AUTH_DB_PATH, { readOnly: true });
+  try {
+    // Check the ledger too: a hidden grant would be invisible in this directory.
+    const grants = () => db.prepare(
+      "SELECT account_id, app_id, service_id, revision, revoked_at FROM application_service_grants " +
+      "WHERE app_id IN (?, ?, ?) ORDER BY app_id, service_id",
+    ).all(legacy.appId, modern.appId, calendar.appId)
+      .map(row => [row.account_id, row.app_id, row.service_id, row.revision, row.revoked_at !== null]);
+    assert.deepEqual(grants(), []);
+    const entries = await agents();
+    assert.equal(entries.length, 2);
+    const expected = [legacy, modern].map(app => [session.account.id, app.appId, app.services[0].serviceId, 1, false]);
+    assert.deepEqual(grants(), expected);
+    const path = entry => "/v1/application-services/" + entry.appId + "/" + entry.serviceId;
+    const binding = entry => ({ resource: entry.resource, expectedRevision: entry.revision });
+    for (const app of [legacy, modern]) {
+      const service = app.services[0];
+      const entry = entries.find(item => item.appId === app.appId && item.serviceId === service.serviceId);
+      assert.ok(entry);
+      assert.equal(entry.resource, service.resource);
+      assert.deepEqual(entry.protocol, service.protocol);
+      const endpoint = path(entry) + "/credential";
+      const other = app === legacy ? samples.agentB : samples.legacy;
+      assert.equal((await request(endpoint, session.sessionToken, { ...binding(entry), resource: other.resource })).status, 404);
+      const issued = await request(endpoint, session.sessionToken, binding(entry));
+      assert.equal(issued.status, 200);
+      const claims = verifiedClaims(await issued.json(), jwks);
+      assert.equal(claims.sub, session.account.id);
+      assert.equal(claims.device_id, session.deviceId);
+      assert.equal(claims.app_id, app.appId);
+      assert.equal(claims.service_id, service.serviceId);
+      assert.equal(claims.aud, service.resource);
+      assert.equal(claims.resource, service.resource);
+      assert.deepEqual(claims.scope, service.scopes);
+    }
+    const old = entries.find(entry => entry.appId === legacy.appId);
+    const remaining = entries.find(entry => entry.appId === modern.appId);
+    assert.equal((await request(path(old) + "/revoke", session.sessionToken, binding(old))).status, 200);
+    assert.deepEqual(await agents(), [remaining]);
+    assert.equal((await request(path(old) + "/credential", session.sessionToken, binding(old))).status, 404);
+    assert.deepEqual(grants(), [[session.account.id, legacy.appId, samples.legacy.serviceId, 2, true], expected[1]]);
+  } finally {
+    db.close();
+  }
+  console.log("OPS-064 packaged HTTP smoke PASS: approved legacy and dialog, no calendar or MCP grants, signed tickets, cross-resource rejection and persistent revocation");
+}
 async function authorize(app, username, password) {
   const verifier = randomBytes(32).toString("base64url");
   const query = new URLSearchParams({response_type:"code",client_id:app.oauth.clientId,
@@ -101,7 +177,7 @@ try {
   const db=new DatabaseSync(env.MIRA_AUTH_DB_PATH);
   try {
     const now=new Date().toISOString();
-    for(const app of [appA,appB]){
+    for(const app of [appA,appB,legacy,modern,calendar]){
       db.prepare("INSERT INTO application_instances(app_id,owner_account_id,origin,project_id,display_name,manifest_revision,manifest_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(app.appId,bob.id,new URL(app.homeUrl).origin,app.projectId,app.name,1,JSON.stringify(app),now,now);
     }
@@ -111,6 +187,13 @@ try {
       "ON CONFLICT(account_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at")
       .run(alice.id,"delivered",now);
   } finally {db.close();}
+  const check = "scripts/check-mobile-approvals.mjs";
+  execFileSync(process.execPath, [check], { env, stdio: "inherit" });
+  const mismatch = JSON.parse(env.MIRA_AUTH_MOBILE_AGENT_APPROVALS);
+  mismatch[0].service.scopes.push("unexpected");
+  assert.throws(() => execFileSync(process.execPath, [check], {
+    env: { ...env, MIRA_AUTH_MOBILE_AGENT_APPROVALS: JSON.stringify(mismatch) }, stdio: "pipe",
+  }), error => error.stderr.toString().includes("does not match an enabled registration"));
   runtime=spawn(process.execPath,["dist/server.js"],{env,stdio:"ignore"});
   for(let i=0;i<30;i++){
     try{if((await request("/ready")).ok)break;}catch{}
@@ -139,10 +222,7 @@ try {
   assert.equal(issued.status,200);
   const ticket=await issued.json();
   const jwks=await (await request("/.well-known/jwks.json")).json();
-  const [h,p,s]=ticket.token.split(".");
-  const header=JSON.parse(Buffer.from(h,"base64url")),claims=JSON.parse(Buffer.from(p,"base64url"));
-  const jwk=jwks.keys.find(k=>k.kid===header.kid);
-  assert.ok(verify(null,Buffer.from(h+"."+p),createPublicKey({key:jwk,format:"jwk"}),Buffer.from(s,"base64url")));
+  const claims=verifiedClaims(ticket,jwks);
   assert.equal(claims.app_id,appA.appId);assert.equal(claims.service_id,"mail");
   assert.equal(claims.aud,entry.resource);assert.equal(claims.resource,entry.resource);
   assert.equal(claims.sub,alice.id);assert.equal(claims.device_id,a.deviceId);
@@ -165,14 +245,12 @@ try {
   const native=await request("/v1/service-credentials",a.sessionToken,{audience:"mira:cloud-guanlan",scopes:["guanlan.read"]});
   assert.equal(native.status,200);
   const nativeTicket=await native.json();
-  const [nh,np,ns]=nativeTicket.token.split(".");
-  const nativeHeader=JSON.parse(Buffer.from(nh,"base64url")),nativeClaims=JSON.parse(Buffer.from(np,"base64url"));
-  const nativeJwk=jwks.keys.find(k=>k.kid===nativeHeader.kid);
-  assert.ok(verify(null,Buffer.from(nh+"."+np),createPublicKey({key:nativeJwk,format:"jwk"}),Buffer.from(ns,"base64url")));
+  const nativeClaims=verifiedClaims(nativeTicket,jwks);
   assert.equal(nativeClaims.aud,"mira:cloud-guanlan");
   assert.deepEqual(nativeClaims.scope,["guanlan.read"]);
   assert.equal(nativeClaims.sub,alice.id);assert.equal(nativeClaims.device_id,a.deviceId);
   assert.equal(nativeClaims.consumer_id,alice.id);
+  await smokeMobileAgents(a, jwks);
   assert.equal((await request("/v1/auth/logout",a.sessionToken,{})).status,204);
   assert.equal((await request("/v1/application-services",a.sessionToken)).status,401);
   console.log("OPS-052 packaged HTTP smoke PASS: real OAuth and instance grants, signed JWT/JWKS, account/instance isolation, revoke, retired audience rejection, native Guanlan issuance and logout");
