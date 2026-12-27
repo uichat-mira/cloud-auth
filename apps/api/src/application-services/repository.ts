@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   applicationDeclaredServiceSchema,
   applicationManifestSchema,
+  mobileAgentDeclarationKind,
   applicationServiceCatalogEntrySchema,
   applicationServiceScopeSchema,
   type ApplicationManifest,
@@ -249,6 +250,26 @@ export class ApplicationServiceRepository {
       if (entry && (catalog === "all" || this.mobileAgents.canList(entry))) entries.push(entry);
     }
     return entries;
+  }
+
+  /** The release check runs on a read-only connection, without establishing any account grants. */
+  inspectMobileApprovals() {
+    const instances = this.db.prepare(
+      "SELECT app_id, origin, project_id, manifest_revision, manifest_json FROM application_instances WHERE disabled_at IS NULL",
+    ).all() as InstanceRow[];
+    const result = { expected: this.mobileAgents.size, matched: 0, otherMobile: 0, unreadable: 0 };
+    for (const row of instances) {
+      const manifest = this.mobileManifest(row);
+      if (!manifest) {
+        result.unreadable++;
+        continue;
+      }
+      for (const service of manifest.services) {
+        if (this.mobileAgents.allowsAutomaticGrant(manifest, service)) result.matched++;
+        else if (mobileAgentDeclarationKind(service)) result.otherMobile++;
+      }
+    }
+    return result;
   }
 
   listCloudAgents(accountId: string): ApplicationServiceCatalogEntry[] {

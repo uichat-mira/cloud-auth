@@ -39,8 +39,12 @@ function fingerprint(projectId: string, service: Authority): string {
 export class MobileAgentPolicy {
   private readonly approved = new Map<string, Map<string, string>>();
 
+  readonly size: number;
+
   constructor(input: unknown = []) {
-    for (const { appId, projectId, service } of approvalsSchema.parse(input)) {
+    const approvals = approvalsSchema.parse(input);
+    this.size = approvals.length;
+    for (const { appId, projectId, service } of approvals) {
       if (!mobileAgentDeclarationKind(service) ||
           new URL(service.resource).origin !== new URL(service.protocol.endpoint).origin) {
         throw new Error("Invalid mobile agent approval");
