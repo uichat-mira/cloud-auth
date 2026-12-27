@@ -2,6 +2,7 @@ import {
   OAUTH_AUTHORIZATION_CODE_DEFAULT_TTL_SECONDS,
   OAUTH_AUTHORIZATION_CODE_MAX_TTL_SECONDS,
 } from "@uichat-mira/cloud-auth-contracts";
+import { MobileAgentPolicy } from "./application-services/mobile-agent-policy.js";
 import { MAX_SERVICE_CREDENTIAL_TTL_SECONDS } from "./service-credentials/signer.js";
 import type {
   ServiceCredentialKeyMaterialConfig,
@@ -35,6 +36,7 @@ export interface AppConfig {
   argon2MemoryKiB: number;
   argon2Passes: number;
   argon2Parallelism: number;
+  mobileAgentPolicy: MobileAgentPolicy;
   serviceCredentials: ServiceCredentialKeyMaterialConfig | null;
 }
 
@@ -103,8 +105,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     argon2MemoryKiB,
     argon2Passes,
     argon2Parallelism,
+    mobileAgentPolicy: readMobileAgentPolicy(env.MIRA_AUTH_MOBILE_AGENT_APPROVALS),
     serviceCredentials: readServiceCredentialConfig(env),
   };
+}
+
+function readMobileAgentPolicy(raw: string | undefined): MobileAgentPolicy {
+  if (!raw?.trim()) return new MobileAgentPolicy();
+  try {
+    return new MobileAgentPolicy(JSON.parse(raw));
+  } catch {
+    // Do not echo the operator's input into startup logs.
+    throw new Error("Invalid MIRA_AUTH_MOBILE_AGENT_APPROVALS");
+  }
 }
 
 /**

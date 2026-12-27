@@ -63,6 +63,7 @@ const app = buildApp({
   hostGrantService,
   oauthService,
   serviceCredentialService,
+  mobileAgentPolicy: config.mobileAgentPolicy,
   trustProxy: true,
   logger: {
     level: config.logLevel,
