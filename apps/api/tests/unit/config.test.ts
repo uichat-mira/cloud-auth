@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MobileAgentPolicy } from "../../src/application-services/mobile-agent-policy.js";
 import { loadConfig } from "../../src/config.js";
 
 describe("loadConfig", () => {
@@ -20,8 +21,34 @@ describe("loadConfig", () => {
       argon2MemoryKiB: 19_456,
       argon2Passes: 2,
       argon2Parallelism: 1,
+      mobileAgentPolicy: new MobileAgentPolicy(),
       serviceCredentials: null,
     });
+  });
+
+  it("requires explicit, unique mobile agent approvals from the operator", () => {
+    const service = {
+      serviceId: "inbox", type: "agent", targets: ["mobile"], scopes: ["chat.send"],
+      resource: "https://a.example/api",
+      protocol: { name: "dialog", version: "1", endpoint: "https://a.example/api/inbox" },
+    };
+    const item = { appId: "app-sample-a", projectId: "sample", service };
+    const read = (input: unknown) => loadConfig({
+      MIRA_AUTH_MOBILE_AGENT_APPROVALS: JSON.stringify(input),
+    }).mobileAgentPolicy;
+    expect([...loadConfig({}).mobileAgentPolicy.approvedApps()]).toEqual([]);
+    expect([...read([item]).approvedApps()]).toEqual([item.appId]);
+    for (const input of [
+      null, {}, [item, item], [{ ...item, wildcard: true }],
+      [{ ...item, service: { ...service, resource: "https://b.example/api" } }],
+      [{ ...item, service: { ...service, targets: ["desktop"] } }],
+      [{ ...item, service: { ...service, type: "mcp" } }],
+      [{ ...item, service: { ...service, scopes: undefined } }],
+    ]) {
+      expect(() => read(input)).toThrow("Invalid MIRA_AUTH_MOBILE_AGENT_APPROVALS");
+    }
+    expect(() => loadConfig({ MIRA_AUTH_MOBILE_AGENT_APPROVALS: "{" }))
+      .toThrow("Invalid MIRA_AUTH_MOBILE_AGENT_APPROVALS");
   });
 
   it("parses explicit service-credential signing material without requiring it", () => {
