@@ -314,6 +314,16 @@ export class ApplicationServiceRepository {
     resource: string,
     expectedRevision: number,
   ): ApplicationServiceBinding {
+    const entry = this.requireEntry(accountId, appId, serviceId, resource, expectedRevision);
+    return {
+      appId, serviceId, resource, revision: entry.revision, manifestRevision: entry.manifestRevision,
+      scopes: entry.scopes.map(scope => applicationServiceScopeSchema.parse(scope)),
+    };
+  }
+
+  requireEntry(
+    accountId: string, appId: string, serviceId: string, resource: string, expectedRevision: number,
+  ): ApplicationServiceCatalogEntry {
     const row = this.grant(accountId, appId, serviceId);
     if (!row || row.revoked_at !== null || row.resource !== resource) {
       throw failure("APPLICATION_SERVICE_NOT_FOUND", 404);
@@ -321,27 +331,14 @@ export class ApplicationServiceRepository {
     const instance = this.instance(appId);
     if (!instance) throw failure("APPLICATION_SERVICE_NOT_FOUND", 404);
     const manifest = this.manifest(instance);
-    const current = manifest.services.find((service) => service.serviceId === serviceId);
-    if (
-      !current ||
-      manifest.projectId !== row.project_id ||
-      manifest.manifestRevision !== row.manifest_revision ||
-      encodeDeclaration(current) !== row.definition_json
-    ) {
+    const entry = this.currentEntry(row, manifest);
+    if (!entry || instance.manifest_revision !== manifest.manifestRevision ||
+        new URL(entry.resource).origin !== instance.origin ||
+        new URL(entry.protocol.endpoint).origin !== instance.origin) {
       throw failure("APPLICATION_SERVICE_DECLARATION_CHANGED", 409);
     }
-    if (row.revision !== expectedRevision) {
-      throw failure("APPLICATION_SERVICE_CHANGED", 409);
-    }
-    const parsed = normalizeDeclaration(applicationDeclaredServiceSchema.parse(current));
-    return {
-      appId,
-      serviceId,
-      resource,
-      revision: row.revision,
-      manifestRevision: manifest.manifestRevision,
-      scopes: parsed.scopes.map((scope) => applicationServiceScopeSchema.parse(scope)),
-    };
+    if (row.revision !== expectedRevision) throw failure("APPLICATION_SERVICE_CHANGED", 409);
+    return entry;
   }
 
   revoke(
