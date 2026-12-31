@@ -2,6 +2,8 @@
 
 OPS-051 / OPS-052 联合候选的登录合同；生产接入须等待真实消费端切换及 OPS-053 验收。
 
+> [接入协议 §1.1](open-platform-protocol-v1.md) 已确定 OMM 的第一方云端终端定位。本文继续定义普通应用登录。应用 Access Token 和 `offline_access` 均不能充当第一方终端身份，不能扩大本实例目录。云端终端合同待实现。
+
 ## 客户端身份
 
 应用登记由 OPS-050 管理。OAuth client_id 是已验证实例 manifest 中唯一绑定的客户端标识，允许同源 HTTPS URL（不触发额外网络发现）或合法不透明标识，不使用未登记的动态 client_id。回调必须与已登记 HTTPS URI 精确匹配，不允许 query、fragment、通配。原生 mira-desktop、mira-mobile 与已退休 who-you-web 保留字不得被实例抢占。

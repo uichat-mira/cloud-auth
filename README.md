@@ -45,13 +45,13 @@ The web application is a separate Vite build providing the `/` account portal ho
 
 Historically, OPS-001 established the service boundary, persistence/migrations, health and operations substrate. Account/password, device lifecycle, first-party OAuth and service credentials are now implemented in later work items; inspect current code and runtime rather than treating OPS-001 scope as a present-day limitation.
 
-## Who You product boundary (2026-11-21)
+## Application and terminal boundaries
 
 Who You is an **MCP Server**, and Mira clients are consumers. Cloud Auth owns login, device-bound Cloud Session and short-lived service-credential issuance, **not** Gmail/Microsoft/IMAP credentials or mailbox management. The one canonical cross-product decision record lives in [Who You product boundaries](https://github.com/uichat-mira/who-you/blob/dev/docs/product-design.md); do not copy a parallel product PRD here.
 
-Current code supports the first-party client `who-you-web` and its **exact** HTTPS callback `https://who-you.tomz.io/auth/callback` (see [OAuth contract](docs/oauth-authorization-v0.md)). The `apps/web` `/account/services` route already exists, but `apps/web/src/components/associated-services.tsx` **does not yet include Who You**: its service entry, reliable consent/connection status and revoke UX are not implemented. Only the identity/entry UI belongs here; actual mailbox linking, provider credentials and unlink belong to Who You. A successfully minted `whoyou.read` ticket must never be displayed as durable mailbox consent.
+Who You uses [application OAuth V1](docs/application-oauth-v1.md). The retired `who-you-web` identifier does not confer terminal status. An account's service grant and a mailbox provider's consent have separate lifecycles.
 
-**Known UI defect, not yet fixed:** `apps/api/src/oauth/routes.ts` maps all non-Desktop clients to the literal `Mira Mobile` in its authorization form. As a result `who-you-web` can be mislabeled in the login/authorization screen despite being correctly registered and cryptographically constrained. This requires a separate code fix and regression test; documentation alone does not make it resolved.
+Under the [first-party terminal decision in §1.1](docs/open-platform-protocol-v1.md), Desktop, Mobile and Oh My Mira! (OMM) consume the same account grants. Cloud Auth still needs to implement cloud terminal authentication and ticket binding. Ordinary application sessions remain instance-scoped.
 
 ## Deployment and operations
 
@@ -99,8 +99,8 @@ The API default local database path is `./data/auth.sqlite` relative to `apps/ap
 - POST /v1/auth/session/renew: rotate/extend Cloud Session without resending password
 - POST /v1/auth/password: change the authenticated account password and revoke all sessions
 - POST /v1/auth/logout: revoke current Cloud Session
-- GET /v1/oauth/authorize: issue a short-lived OAuth authorization code to an exact registered Desktop/Mobile/Who You Web callback (PKCE S256)
-- POST /v1/oauth/token: redeem one authorization code + S256 verifier for a device-bound Cloud Session
+- GET /v1/oauth/authorize: start PKCE S256 authorization for a registered native or application callback
+- POST /v1/oauth/token: exchange a code for a device-bound native session or an application-scoped token, or rotate an application refresh token
 - POST /v1/devices: register the current installation as a Mira Device
 - GET /v1/devices: list the authenticated account's Mira Devices
 - GET /v1/devices/active-sessions: list devices with a currently valid Cloud Session; Session restore/renew/exchange includes the server-owned current deviceId

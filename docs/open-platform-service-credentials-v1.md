@@ -1,6 +1,7 @@
 # Mira ID 开放平台：实例级服务目录与短期凭据 V1（OPS-052 子集）
 
 - 维护方：cloud-auth / Mira ID；2026-11-25。
+- [接入协议 §1.1](open-platform-protocol-v1.md) 确定第一方终端共用账号服务授权。以下设备会话和 `device_id` 要求仍适用于现行端点。OMM 云端身份的验证与票据绑定待实现，不能以普通应用令牌或伪造的设备身份取票。
 - 状态：OPS-050/051/052 的实例登记、应用 OAuth、实例目录和短票已实现；旧开放应用 V0 入口在本次 dev 切换中删除。生产部署与 OPS-053 联验另行判断。
 - 协议语义总纲见 [应用接入协议 V1](open-platform-protocol-v1.md)，生态应用与传输协议边界见 [服务接入与传输边界](open-platform-service-boundaries.md)。[服务登记 V0](service-registry-v0.md) 为历史合同；[服务凭据 V0](service-credentials-v0.md) 中仅 Relay 传输票据与 Guanlan 独立签发仍适用；Shiyan 独立命名受众签发已退役（统一走本文实例级凭据），旧 Who You 与泛 `serviceId` 签发同样不再适用。
 
