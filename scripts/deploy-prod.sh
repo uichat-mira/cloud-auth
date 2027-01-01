@@ -5,6 +5,19 @@ cd /opt/cloud-auth
 test -s deploy/mobile-agent-approvals.json
 MIRA_AUTH_MOBILE_AGENT_APPROVALS="$(cat deploy/mobile-agent-approvals.json)"
 export MIRA_AUTH_MOBILE_AGENT_APPROVALS
+
+# Resolve the host's Compose value before loading signing material. Never print
+# the environment. A missing variable must not revoke existing deployments.
+test -f deploy/cloud-terminals.json
+if [ -s deploy/cloud-terminals.json ]; then
+  policy_source=release
+  MIRA_AUTH_CLOUD_TERMINALS="$(cat deploy/cloud-terminals.json)"
+else
+  policy_source=host
+  MIRA_AUTH_CLOUD_TERMINALS="$(docker compose -f docker-compose.prod.yml config --format json |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["cloud-auth"]["environment"]["MIRA_AUTH_CLOUD_TERMINALS"])')"
+fi
+export MIRA_AUTH_CLOUD_TERMINALS
 mkdir -p data backups
 chmod 700 data backups
 
@@ -52,8 +65,9 @@ try {
   process.exit(1);
 }
 '
-export MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_KID="$(cat "$SIGNING_DIR/active.kid")"
-export MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_PRIVATE_KEY="$(cat "$SIGNING_DIR/active.pem")"
+MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_KID="$(cat "$SIGNING_DIR/active.kid")"
+MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_PRIVATE_KEY="$(cat "$SIGNING_DIR/active.pem")"
+export MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_KID MIRA_AUTH_SERVICE_CREDENTIAL_ACTIVE_PRIVATE_KEY
 
 APP_UID="$(docker run --rm --entrypoint id mira-cloud-auth:prod -u)"
 APP_GID="$(docker run --rm --entrypoint id mira-cloud-auth:prod -g)"
@@ -75,10 +89,19 @@ if docker compose -f docker-compose.prod.yml ps --status running --services 2>/d
     --mount "type=bind,src=$PWD/$1,dst=/data/auth.sqlite,readonly" \
     -e MIRA_AUTH_MOBILE_AGENT_APPROVALS --entrypoint node mira-cloud-auth:prod \
     scripts/check-mobile-approvals.mjs
+  terminal_digest="$(docker run --rm --network none --read-only \
+    --mount "type=bind,src=$PWD/$1,dst=/data/auth.sqlite,readonly" \
+    -e MIRA_AUTH_CLOUD_TERMINALS --entrypoint node mira-cloud-auth:prod \
+    scripts/check-cloud-terminals.mjs "$policy_source")"
 elif [ -s data/auth.sqlite ]; then
   echo "No running production service available to snapshot" >&2
   exit 1
+else
+  terminal_digest="$(docker run --rm --network none --read-only \
+    -e MIRA_AUTH_CLOUD_TERMINALS --entrypoint node mira-cloud-auth:prod \
+    scripts/check-cloud-terminals.mjs initial)"
 fi
+test "${#terminal_digest}" -eq 64
 
 # The production service owns loopback port 8788. Stop the temporary test service first.
 if [ -f /opt/cloud-auth-test/docker-compose.test.yml ]; then
@@ -99,6 +122,7 @@ done
 
 # Check the actual container environment and registration, without issuing a grant.
 docker compose -f docker-compose.prod.yml exec -T cloud-auth node scripts/check-mobile-approvals.mjs
+docker compose -f docker-compose.prod.yml exec -T cloud-auth node scripts/check-cloud-terminals.mjs live "$terminal_digest"
 
 # A healthy login API is not proof that service credentials can be issued.
 # Verify the actual local Ed25519 public JWKS before exposing the new route.

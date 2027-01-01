@@ -24,6 +24,8 @@ It does not replace:
 
 Local, Direct, and Tailscale product paths remain independent from Mira Cloud Auth.
 
+See [First-party cloud terminals](docs/cloud-terminal.md) for deployment registration, offline sessions, service tickets and rollback. Cloud clients are disabled by default.
+
 ## Repository layout
 
 - `apps/api`: the Cloud Auth Fastify API package

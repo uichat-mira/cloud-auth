@@ -21,6 +21,7 @@ describe("loadConfig", () => {
       argon2MemoryKiB: 19_456,
       argon2Passes: 2,
       argon2Parallelism: 1,
+      cloudPolicy: expect.objectContaining({ config: { clients: [], approvals: [] } }),
       mobileAgentPolicy: new MobileAgentPolicy(),
       serviceCredentials: null,
     });

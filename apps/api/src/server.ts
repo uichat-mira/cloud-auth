@@ -1,3 +1,4 @@
+import { CloudRepository } from "./cloud-terminal/repository.js";
 import { buildApp } from "./app.js";
 import { AuthRepository } from "./auth/auth-repository.js";
 import { AuthService } from "./auth/auth-service.js";
@@ -45,6 +46,7 @@ const hostGrantService = new HostGrantService(new HostGrantRepository(db), {
   snapshotTtlSeconds: config.hostGrantSnapshotTtlSeconds,
 });
 const oauthService = new OAuthService(new OAuthRepository(db), authService, {
+  cloud: new CloudRepository(db, config.cloudPolicy),
   codeTtlSeconds: config.oauthAuthorizationCodeTtlSeconds,
   sessionTtlSeconds: config.sessionTtlSeconds,
 });
@@ -68,7 +70,7 @@ const app = buildApp({
   logger: {
     level: config.logLevel,
     redact: {
-      paths: ["req.headers.authorization", "req.headers.cookie"],
+      paths: ["req.headers.authorization", "req.headers.cookie", "req.headers['x-mira-cloud-key']"],
       censor: "[REDACTED]",
     },
   },

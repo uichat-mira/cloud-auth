@@ -95,10 +95,17 @@ function installFetch() {
     vi.fn(async (url: string) =>
       String(url) === "/v1/application-services"
         ? serviceCatalogResponse()
-        : new Response(JSON.stringify({ hosts: [], devices: [] }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
+        : new Response(
+            JSON.stringify(
+              url === "/v1/account/cloud-terminals"
+                ? { terminals: [] }
+                : { hosts: [], devices: [] },
+            ),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          ),
     ),
   );
 }
@@ -380,6 +387,45 @@ describe("auth-backed route components", () => {
     const caveats = screen.getAllByText(/云端保存成功不等于 Desktop 已立即执行/);
     expect(caveats).toHaveLength(1);
     expect(caveats[0]?.closest("[data-slot='card']")).toBeNull();
+  });
+
+  it("asks before revoking only the selected cloud terminal", async () => {
+    const id = "43c54230-f6ce-4d36-b915-500241c5d525";
+    const calls: string[] = [];
+    const route = "/v1/account/cloud-terminals";
+    const one = {
+      terminalId: id,
+      purpose: "offline",
+      clientId: "mira-cloud:fixture",
+      displayName: "Fixture",
+      createdAt: "2026-11-01T08:30:00.000Z",
+      expiresAt,
+    };
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init.method === "POST") {
+        calls.push(url);
+        return Response.json({ ok: true });
+      }
+      return Response.json({
+        terminals: [
+          one,
+          { ...one, terminalId: "ccf88069-102c-4f94-8b90-0cd34d690733", purpose: "interactive" },
+        ],
+      });
+    });
+    renderWithClient({
+      client: createClient(),
+      initialSession: { sessionToken: "token-1", expiresAt },
+      path: "/account/security",
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "撤销托管" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "撤销托管" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+    await waitFor(() => expect(screen.queryByText("撤销托管")).toBeNull());
+    expect(screen.getByRole("button", { name: "结束登录" })).toBeEnabled();
+    expect(calls).toEqual([route + "/" + id + "/revoke"]);
   });
 
   it("shows the password action and this browser's session on the security route", async () => {
