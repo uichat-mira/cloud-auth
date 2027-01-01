@@ -14,8 +14,10 @@ import { issueAuthorizationCode, parseAuthorizationCode } from "./authorization-
 import { OAuthError } from "./errors.js";
 import type { OAuthRepository } from "./oauth-repository.js";
 import type { LoginClient } from "../trusted-applications/login-catalog.js";
+import type { CloudRepository } from "../cloud-terminal/repository.js";
 
 export interface OAuthServiceOptions {
+  cloud?: CloudRepository;
   codeTtlSeconds: number;
   sessionTtlSeconds: number;
   now?: () => Date;
@@ -39,11 +41,14 @@ export class OAuthService {
     this.now = options.now ?? (() => new Date());
   }
 
+  get cloud() { return this.options.cloud; }
+
   resolveRegisteredClient(
     clientId: string | undefined,
     redirectUri: string | undefined,
   ): LoginClient | null {
     if (!clientId || !redirectUri) return null;
+    if (clientId.startsWith("mira-cloud:")) return this.cloud?.policy.resolve(clientId, redirectUri) ?? null;
     return this.repository.resolveRegisteredClient(clientId, redirectUri) ??
       this.repository.applicationOAuth.resolveClient(clientId, redirectUri);
   }
@@ -90,7 +95,7 @@ export class OAuthService {
     const account = await this.authService.authenticate(username, password, ip);
     return {
       account,
-      grant: this.issueForClient(client, account.id, request, expectedManifestRevision),
+      grant: this.issueForClient(client, account.id, request, expectedManifestRevision, account.passwordVersion),
     };
   }
 
@@ -116,7 +121,12 @@ export class OAuthService {
     accountId: string,
     request: OAuthAuthorizationRequest,
     expectedManifestRevision?: number,
+    passwordVersion?: number,
   ): IssuedAuthorizationGrant {
+    if (client.platform === "cloud") {
+      if (!this.cloud) throw invalidGrant();
+      return this.cloud.authorize(accountId, request, this.options.codeTtlSeconds, passwordVersion);
+    }
     if (client.platform === "web") {
       return this.repository.applicationOAuth.issue(
         accountId, request, this.now(), this.options.codeTtlSeconds,

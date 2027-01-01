@@ -6,7 +6,9 @@ import {
   type FirstPartyOAuthClient,
 } from "@uichat-mira/cloud-auth-contracts";
 
-export interface LoginClient extends FirstPartyOAuthClient {
+export interface LoginClient extends Omit<FirstPartyOAuthClient, "platform"> {
+  readonly platform: FirstPartyOAuthClient["platform"] | "cloud";
+  registration?: string;
   displayName?: string;
   appId?: string;
   iconUrl?: string;

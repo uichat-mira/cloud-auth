@@ -25,6 +25,8 @@ import {
   readCookie,
   setCookies,
 } from "../auth/browser-cookies.js";
+import { accessNotice, cloudForm, validCloudForm } from "../cloud-terminal/consent.js";
+import { cloudToken } from "../cloud-terminal/oauth.js";
 import { OAuthError } from "./errors.js";
 import { authorizationStyles } from "./authorization-styles.js";
 import type { OAuthService } from "./oauth-service.js";
@@ -123,6 +125,7 @@ const FORM_FIELDS = new Set<string>([
   "password",
   CSRF_FIELD_NAME,
   "manifest_revision",
+  "cloud_proof",
   "decision",
   "browser_session_id",
 ]);
@@ -260,7 +263,7 @@ function renderLoginForm(
   const context = [
     client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
     client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
-    parameters.scope === "offline_access" ? "<p>此应用请求持续访问：即使关闭浏览器也可自动续期，直至授权失效或被撤销。</p>" : "",
+    accessNotice(client, parameters),
   ].filter(Boolean).join("");
   const content = [
     connectionMarks(client),
@@ -270,6 +273,7 @@ function renderLoginForm(
     error ? '<p class="error" role="alert">' + escapeHtml(error) + "</p>" : "",
     '<form method="post" action="/v1/oauth/authorize" autocomplete="on">',
     hidden,
+    cloudForm(client, parameters, csrf),
     client.manifestRevision !== undefined ? '<input type="hidden" name="manifest_revision" value="' + client.manifestRevision + '">' : "",
     '<input type="hidden" name="' + CSRF_FIELD_NAME + '" value="' + csrf + '">',
     '<div class="field"><label for="oauth-username">账号</label>',
@@ -305,7 +309,7 @@ function renderConsentForm(
   const context = [
     client.origin ? '<p>应用地址：' + escapeHtml(client.origin) + "</p>" : "",
     client.serviceLabels?.length ? '<p>本次登录将关联：' + escapeHtml(client.serviceLabels.join("；")) + "</p>" : "",
-    parameters.scope === "offline_access" ? "<p>此应用请求持续访问：即使关闭浏览器也可自动续期，直至授权失效或被撤销。</p>" : "",
+    accessNotice(client, parameters),
   ].filter(Boolean).join("");
   const content = [
     connectionMarks(client),
@@ -314,6 +318,7 @@ function renderConsentForm(
     context ? '<div class="context">' + context + "</div>" : "",
     '<form method="post" action="/v1/oauth/authorize">',
     hidden,
+    cloudForm(client, parameters, csrf, browser.sessionId),
     client.manifestRevision !== undefined ? '<input type="hidden" name="manifest_revision" value="' + client.manifestRevision + '">' : "",
     '<input type="hidden" name="' + CSRF_FIELD_NAME + '" value="' + csrf + '">',
     '<input type="hidden" name="decision" value="authorize">',
@@ -562,6 +567,9 @@ export function registerOAuthRoutes(
       return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Malformed authorization request", "授权参数无效，请从原应用重新发起连接。");
     }
 
+    if (!validCloudForm(client, parsed.data, form.csrf_token, form)) {
+      return sendAuthorizationError(request, reply, 403, "OAUTH_INVALID_REQUEST", "Authorization context changed", "登录请求已变化，请重新发起。");
+    }
     if (form.decision !== undefined && form.decision !== "authorize" && form.decision !== "deny") {
       return sendAuthorizationError(request, reply, 400, "OAUTH_INVALID_REQUEST", "Invalid authorization decision", "授权确认无效，请从原应用重新发起连接。");
     }
@@ -660,9 +668,16 @@ export function registerOAuthRoutes(
     const parsed = applicationOAuthRevokeRequestSchema.safeParse(parseTokenBody(request, REVOCATION_FORM_FIELDS));
     if (!parsed.success) return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Invalid token revocation request");
     try {
-      oauthService.revokeApplicationToken(parsed.data);
+      if (parsed.data.client_id.startsWith("mira-cloud:")) {
+        const cloud = oauthService.cloud;
+        if (!cloud) throw new OAuthError("OAUTH_UNAUTHORIZED_CLIENT", 401, "Cloud sign-in disabled");
+        cloud.revoke(cloud.policy.authenticate(parsed.data.client_id, request.headers["x-mira-cloud-key"]), parsed.data.token);
+      } else {
+        oauthService.revokeApplicationToken(parsed.data);
+      }
       return noStore(reply).code(200).send();
     } catch (error) {
+      if (error instanceof OAuthError) return sendApiError(reply, error.statusCode, error.code, error.message);
       reply.log.error({ err: error }, "application token revocation failed");
       return sendApiError(reply, 500, "OAUTH_INTERNAL_ERROR", "Token revocation failed");
     }
@@ -679,6 +694,14 @@ export function registerOAuthRoutes(
       );
     }
 
+    if (form.client_id?.startsWith("mira-cloud:")) {
+      try {
+        return noStore(reply).send(cloudToken(oauthService.cloud, form, request.headers["x-mira-cloud-key"]));
+      } catch (error) {
+        if (error instanceof OAuthError) return sendApiError(reply, error.statusCode, error.code, error.message);
+        return sendApiError(reply, 500, "OAUTH_INTERNAL_ERROR", "Cloud token exchange failed");
+      }
+    }
     if (form.grant_type === "refresh_token") {
       const refresh = applicationOAuthRefreshRequestSchema.safeParse(form);
       if (!refresh.success) return sendApiError(reply, 400, "OAUTH_INVALID_REQUEST", "Invalid refresh request");

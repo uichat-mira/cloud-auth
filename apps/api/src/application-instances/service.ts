@@ -65,6 +65,7 @@ function validateManifest(origin: string, expectedAppId: string, manifest: Appli
   if (manifest.oauth.metadataUrl) assertSameOrigin(origin, manifest.oauth.metadataUrl, "OAUTH_METADATA");
   if (!oauthClientIdSchema.safeParse(manifest.oauth.clientId).success ||
       findFirstPartyOAuthClient(manifest.oauth.clientId) ||
+      manifest.oauth.clientId.startsWith("mira-cloud:") ||
       manifest.oauth.clientId === WHO_YOU_WEB_OAUTH_CLIENT_ID) {
     throw failure("APPLICATION_OAUTH_CLIENT_INVALID", 400);
   }
