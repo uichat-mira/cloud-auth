@@ -2,6 +2,7 @@ import {
   OAUTH_AUTHORIZATION_CODE_DEFAULT_TTL_SECONDS,
   OAUTH_AUTHORIZATION_CODE_MAX_TTL_SECONDS,
 } from "@uichat-mira/cloud-auth-contracts";
+import { readCloudPolicy, type CloudPolicy } from "./cloud-terminal/policy.js";
 import { MobileAgentPolicy } from "./application-services/mobile-agent-policy.js";
 import { MAX_SERVICE_CREDENTIAL_TTL_SECONDS } from "./service-credentials/signer.js";
 import type {
@@ -36,6 +37,7 @@ export interface AppConfig {
   argon2MemoryKiB: number;
   argon2Passes: number;
   argon2Parallelism: number;
+  cloudPolicy: CloudPolicy;
   mobileAgentPolicy: MobileAgentPolicy;
   serviceCredentials: ServiceCredentialKeyMaterialConfig | null;
 }
@@ -105,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     argon2MemoryKiB,
     argon2Passes,
     argon2Parallelism,
+    cloudPolicy: readCloudPolicy(env.MIRA_AUTH_CLOUD_TERMINALS),
     mobileAgentPolicy: readMobileAgentPolicy(env.MIRA_AUTH_MOBILE_AGENT_APPROVALS),
     serviceCredentials: readServiceCredentialConfig(env),
   };
