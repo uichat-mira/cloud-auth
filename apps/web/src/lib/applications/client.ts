@@ -1,5 +1,6 @@
 import {
   applicationInstanceCatalogSchema,
+  ownedTerminalListSchema,
   applicationServiceCatalogSchema,
   type ApplicationServiceCatalogEntry,
   applicationOwnershipRemovalResponseSchema,
@@ -37,6 +38,18 @@ export function createApplicationClient() {
   });
   const route = "/v1/account/applications";
   return {
+    cloudTerminals: (token: string) =>
+      transport.json(
+        "/v1/account/cloud-terminals",
+        { method: "GET", headers: bearerHeaders(token), cache: "no-store" },
+        ownedTerminalListSchema,
+      ),
+    revokeTerminal: (token: string, id: string) =>
+      transport.json(
+        "/v1/account/cloud-terminals/" + encodeURIComponent(id) + "/revoke",
+        { method: "POST", headers: bearerHeaders(token), cache: "no-store" },
+        z.object({ ok: z.literal(true) }).strict(),
+      ),
     services: (token: string) =>
       transport.json(
         "/v1/application-services",

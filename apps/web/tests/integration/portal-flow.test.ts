@@ -134,7 +134,15 @@ for (const viewport of viewports) {
         // Renewal is visible without expanding a disclosure.
         await page.getByRole("button", { name: "续期 Session" }).waitFor();
         await expectNoHorizontalOverflow(page);
+        const offline = page.getByRole("button", { name: "撤销托管" });
+        await offline.waitFor();
+        await expectNoHorizontalOverflow(page);
         await screenshot(page, "security", viewport.name);
+        await offline.click();
+        await page.getByRole("button", { name: "确认撤销" }).waitFor();
+        await expectNoHorizontalOverflow(page);
+        await page.getByRole("button", { name: "确认撤销" }).click();
+        await offline.waitFor({ state: "detached" });
 
         await page.getByRole("button", { name: "续期 Session" }).click();
         await page.getByRole("status").waitFor();
@@ -273,6 +281,8 @@ async function startAuthServer(): Promise<AuthServer> {
   let activeToken: string | null = null;
   let tokenSequence = 0;
   let currentPassword = password;
+  let revoked = false;
+  const terminalId = "03406130-ce74-421a-88e9-7b774253c704";
 
   const server = createHttpServer(async (request, response) => {
     if (request.method === "POST" && request.url === "/v1/auth/browser/login") {
@@ -293,6 +303,32 @@ async function startAuthServer(): Promise<AuthServer> {
 
     if (request.method === "GET" && request.url === "/v1/auth/session") {
       sendJson(response, 200, { account, expiresAt });
+      return;
+    }
+
+    if (request.method === "GET" && request.url === "/v1/account/cloud-terminals") {
+      sendJson(response, 200, {
+        terminals: revoked
+          ? []
+          : [
+              {
+                terminalId,
+                displayName: "Fixture Cloud",
+                clientId: "mira-cloud:fixture",
+                createdAt: new Date().toISOString(),
+                purpose: "offline",
+                expiresAt,
+              },
+            ],
+      });
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      request.url === "/v1/account/cloud-terminals/" + terminalId + "/revoke"
+    ) {
+      revoked = true;
+      sendJson(response, 200, { ok: true });
       return;
     }
 
@@ -358,6 +394,7 @@ async function startAuthServer(): Promise<AuthServer> {
     url: `http://127.0.0.1:${address.port}`,
     reset() {
       currentPassword = password;
+      revoked = false;
       activeToken = null;
       tokenSequence = 0;
     },

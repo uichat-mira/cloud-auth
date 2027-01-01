@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CloudTerminals } from "@/components/cloud-terminals";
 import { ChangePasswordDialog } from "@/components/change-password-dialog";
 import { Button } from "@/components/ui/button";
 import { Facts } from "@/components/ui/facts";
@@ -9,12 +10,12 @@ import { sessionLabels } from "@/lib/auth/session-labels";
 import { formatExpiry } from "@/lib/format";
 
 /**
- * /account/security — password and the one session this browser holds. The
+ * /account/security — password, browser session and first-party cloud terminals. The
  * renew action is visible without expanding anything: it is the only action
  * that keeps the current session alive.
  */
 export function SecurityPage() {
-  const { status, expiresAt, pending, renew, clearFailure } = useAuthSession();
+  const { account, status, expiresAt, pending, renew, clearFailure } = useAuthSession();
   const [passwordOpen, setPasswordOpen] = useState(false);
 
   function openPasswordDialog() {
@@ -32,7 +33,7 @@ export function SecurityPage() {
       <PageHead
         id="account-security-heading"
         title="账户安全"
-        caption="密码与此浏览器的云端会话。"
+        caption="管理密码、登录会话与云端托管。"
       />
 
       <Section labelledBy="security-password">
@@ -76,6 +77,7 @@ export function SecurityPage() {
         />
       </Section>
 
+      {account && <CloudTerminals key={account.id + ":" + expiresAt} />}
       <ChangePasswordDialog open={passwordOpen} onClose={closePasswordDialog} />
     </section>
   );

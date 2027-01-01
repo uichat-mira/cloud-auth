@@ -93,6 +93,8 @@ function apiBody(pathname: string): { status: number; body: unknown } {
       return { status: 200, body: { hosts: [] } };
     case "/v1/devices":
       return { status: 200, body: { devices: [] } };
+    case "/v1/account/cloud-terminals":
+      return { status: 200, body: { terminals: [] } };
     case "/v1/account/applications":
       return { status: 200, body: { applications: [] } };
     default:

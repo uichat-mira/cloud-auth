@@ -12,6 +12,9 @@ import {
   type ServiceCredentialRequest,
   type ServiceCredentialScope,
 } from "@uichat-mira/cloud-auth-contracts";
+import type { CloudClient } from "../cloud-terminal/policy.js";
+import type { CloudRepository } from "../cloud-terminal/repository.js";
+import type { ApplicationServiceCatalogEntry } from "@uichat-mira/cloud-auth-contracts";
 import type { AuthRepository } from "../auth/auth-repository.js";
 import { hashSessionSecret, parseSessionToken } from "../security/session-token.js";
 import { ServiceCredentialRequestError } from "./errors.js";
@@ -123,6 +126,30 @@ export class ServiceCredentialService {
       scopes: binding.scopes,
       expiresAt: credential.expiresAt,
     };
+  }
+
+  /** Cloud terminals never enter the device, relay or legacy audience paths. */
+  issueCloudApplicationService(
+    cloud: CloudRepository, client: CloudClient, access: string,
+    resolve: (accountId: string, now: number) => { entry: ApplicationServiceCatalogEntry; validUntil: string | undefined },
+  ): ApplicationServiceCredential {
+    return cloud.withSession(client, access, false, (session, now) => {
+      const { entry, validUntil } = resolve(session.subject, now);
+      const { appId, serviceId, resource, revision, scopes } = entry;
+      const keys = this.keyRing;
+      if (!keys) throw new ServiceCredentialRequestError(
+        "SERVICE_CREDENTIAL_UNAVAILABLE", 503, "Service credential issuance is not configured",
+      );
+      const ttlSeconds = Math.min(keys.ttlSeconds, Date.parse(session.expiresAt) / 1000 - now,
+        validUntil ? Date.parse(validUntil) / 1000 - now : keys.ttlSeconds);
+      const token = issueServiceCredential(
+        { ...keys.signer, now: () => new Date(now * 1000), ttlSeconds },
+        { accountId: session.subject, deviceId: session.terminalId, audience: resource,
+          scope: scopes, application: { appId, serviceId, resource } },
+      );
+      return { token, tokenType: "Bearer", appId, serviceId, resource, revision, scopes,
+        expiresAt: new Date((now + ttlSeconds) * 1000).toISOString() };
+    });
   }
 
   private issueResolved(token: string, resolve: (accountId: string) => ResolvedRequest): IssuedServiceCredential {
