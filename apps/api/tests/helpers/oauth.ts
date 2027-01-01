@@ -7,6 +7,8 @@ import {
 } from "@uichat-mira/cloud-auth-contracts";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import type { CloudPolicy } from "../../src/cloud-terminal/policy.js";
+import { CloudRepository } from "../../src/cloud-terminal/repository.js";
 import { buildApp } from "../../src/app.js";
 import { HostGrantRepository } from "../../src/grants/host-grant-repository.js";
 import { HostGrantService } from "../../src/grants/host-grant-service.js";
@@ -37,6 +39,7 @@ export interface TestOAuthContext extends TestAuthContext {
 }
 
 export interface TestOAuthOptions {
+  cloudPolicy?: CloudPolicy;
   mobileAgentPolicy?: MobileAgentPolicy;
   codeTtlSeconds?: number;
   sessionTtlSeconds?: number;
@@ -132,6 +135,7 @@ export function createTestOAuthContext(
   const auth = createTestAuth(databasePath);
   const oauthRepository = new OAuthRepository(auth.db);
   const oauthService = new OAuthService(oauthRepository, auth.service, {
+    ...(options.cloudPolicy ? { cloud: new CloudRepository(auth.db, options.cloudPolicy, options.now) } : {}),
     codeTtlSeconds: options.codeTtlSeconds ?? 300,
     sessionTtlSeconds: options.sessionTtlSeconds ?? 3600,
     now: options.now ?? (() => new Date()),

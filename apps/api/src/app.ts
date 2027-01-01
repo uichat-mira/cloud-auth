@@ -10,6 +10,7 @@ import { registerHostGrantRoutes } from "./grants/routes.js";
 import type { HostService } from "./hosts/host-service.js";
 import { registerHostRoutes } from "./hosts/routes.js";
 import type { OAuthService } from "./oauth/oauth-service.js";
+import { registerCloudRoutes } from "./cloud-terminal/routes.js";
 import { registerOAuthRoutes } from "./oauth/routes.js";
 import { registerServiceCredentialRoutes } from "./service-credentials/routes.js";
 import type { ServiceCredentialService } from "./service-credentials/service.js";
@@ -93,6 +94,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       throw new Error("OAuth routes require the shared AuthService");
     }
     registerOAuthRoutes(app, options.oauthService, options.authService);
+    const cloud = options.oauthService.cloud;
+    if (cloud) {
+      registerCloudRoutes(app, cloud, options.authService,
+        new ApplicationServiceRepository(options.db), options.serviceCredentialService);
+    }
   }
   if (options.serviceCredentialService) {
     registerServiceCredentialRoutes(app, options.serviceCredentialService);

@@ -239,6 +239,9 @@ export function handleMockRequest(runtime: MockRuntime, req: MockRequest): MockR
   }
 
   // --- Application instances ("我的应用") ---
+  if (pathname === "/v1/account/cloud-terminals" && method === "GET") {
+    return json(200, { terminals: [] });
+  }
   if (pathname === "/v1/account/applications") {
     if (method === "GET") return json(200, { applications: runtime.data.applications });
     if (method === "POST") return handleApplicationRegister(runtime, req.body);

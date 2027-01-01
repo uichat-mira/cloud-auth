@@ -383,3 +383,4 @@ export * from "./application-instance.js";
 export * from "./application-service.js";
 
 export * from "./application-oauth.js";
+export * from "./cloud-terminal.js";
